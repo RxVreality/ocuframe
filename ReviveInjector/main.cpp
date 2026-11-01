@@ -17,6 +17,13 @@ extern FILE* g_LogFile;
 
 FILE* g_LogFile = NULL;
 
+std::wstring QuoteArgument(const wchar_t* argument)
+{
+	if (*argument && !wcspbrk(argument, L" \t"))
+		return argument;
+	return L"\"" + std::wstring(argument) + L"\"";
+}
+
 // Resolve the OpenXR runtime manifest for the "/runtime" option: "steamvr" or a path to a runtime .json.
 bool GetRuntimeManifest(const wchar_t* runtime, std::wstring& outManifest)
 {
@@ -230,6 +237,7 @@ int wmain(int argc, wchar_t *argv[]) {
 	StringArray dlls;
 	std::string appKey;
 	wchar_t path[MAX_PATH] = { 0 };
+	std::wstring executable, arguments;
 	for (int i = 1; i < argc; i++)
 	{
 		if (wcscmp(argv[i], L"/openxr") == 0)
@@ -273,12 +281,34 @@ int wmain(int argc, wchar_t *argv[]) {
 			SetEnvironmentVariable(L"XR_RUNTIME_JSON", manifest.c_str());
 			LOG("Using OpenXR runtime: %ls\n", manifest.c_str());
 		}
+		else if (wcscmp(argv[i], L"/refresh") == 0 && i + 1 < argc)
+		{
+			// Per-game profile, read by ReviveXR when the session starts.
+			SetEnvironmentVariable(L"OCUFRAME_REFRESH_HZ", argv[++i]);
+			LOG("Requested refresh rate: %ls Hz\n", argv[i]);
+		}
+		else if (wcscmp(argv[i], L"/scale") == 0 && i + 1 < argc)
+		{
+			SetEnvironmentVariable(L"OCUFRAME_RENDER_SCALE", argv[++i]);
+			LOG("Requested render scale: %ls\n", argv[i]);
+		}
+		else if (executable.empty())
+		{
+			// The first other argument is the game, relative to /base or /library when given
+			executable = std::wstring(path) + argv[i];
+		}
 		else
 		{
-			// Concatenate all other arguments
-			wcsncat(path, argv[i], MAX_PATH);
-			wcsncat(path, L" ", MAX_PATH);
+			// Everything after it is passed on to the game
+			arguments += L" ";
+			arguments += QuoteArgument(argv[i]);
 		}
+	}
+
+	if (executable.empty())
+	{
+		LOG("No executable given\n");
+		return -1;
 	}
 
 	if (dlls.empty())
@@ -294,7 +324,9 @@ int wmain(int argc, wchar_t *argv[]) {
 		}
 	}
 	
-	LOG("Command for injector is: %ls\n", path);
+	// Quote the executable so paths with spaces reach the game as one argument
+	std::wstring commandLine = QuoteArgument(executable.c_str()) + arguments;
+	LOG("Command for injector is: %ls\n", commandLine.c_str());
 
 	STARTUPINFO si;
 	PROCESS_INFORMATION pi;
@@ -302,22 +334,16 @@ int wmain(int argc, wchar_t *argv[]) {
 	si.cb = sizeof(si);
 	ZeroMemory(&pi, sizeof(pi));
 
-	wchar_t workingDir[MAX_PATH];
-	wcsncpy(workingDir, path, MAX_PATH);
+	// Run the game from its own folder
+	std::wstring workingDir = executable;
+	size_t separator = workingDir.find_last_of(L"\\/");
+	workingDir = separator != std::wstring::npos ? workingDir.substr(0, separator) : L"";
 
-	// Remove extension
-	wchar_t* ext = wcsstr(workingDir, L".exe");
-	if (ext)
-		*ext = L'\0';
-
-	// Remove filename
-	wchar_t* file = wcsrchr(workingDir, L'\\');
-	if (file)
-		*file = L'\0';
-
-	if (!DetourCreateProcessWithDlls(NULL, path, NULL, NULL, FALSE,
+	std::vector<wchar_t> commandBuffer(commandLine.begin(), commandLine.end());
+	commandBuffer.push_back(L'\0');
+	if (!DetourCreateProcessWithDlls(executable.c_str(), commandBuffer.data(), NULL, NULL, FALSE,
 		debug ? CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS : 0,
-		NULL, (file && ext) ? workingDir : NULL, &si, &pi,
+		NULL, workingDir.empty() ? NULL : workingDir.c_str(), &si, &pi,
 		(DWORD)dlls.size(), dlls.c_str(), NULL))
 	{
 		LOG("Failed to create process\n");

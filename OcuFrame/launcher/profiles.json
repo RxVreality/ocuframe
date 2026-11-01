@@ -1,0 +1,42 @@
+{
+  "defaults": {
+    "refreshHz": 90,
+    "renderScale": 1.0
+  },
+  "games": {
+    "17-bit-song-in-the-smoke": { "name": "Song in the Smoke" },
+    "big-box-vr-inc-battleroyale": { "name": "POPULATION: ONE" },
+    "big-brane-studios-inc-sushi-ben": { "name": "Sushi Ben" },
+    "cloudhead-games-ltd-pistol-whip": { "name": "Pistol Whip" },
+    "crows-crows-crows-accounting": { "name": "Accounting+" },
+    "drool-llc-thumper": { "name": "Thumper" },
+    "facebook-vr-facebook-horizon": { "name": "Meta Horizon Desktop Editor", "hidden": true },
+    "fast-travel-games-ab-we-are-one": { "name": "We Are One" },
+    "google-inc-google-earth-vr": { "name": "Google Earth VR" },
+    "gravity-sketch-gravity-sketch": { "name": "Gravity Sketch" },
+    "home-net-games-warplanes-ww1-fighters": { "name": "Warplanes: WW1 Fighters" },
+    "home-net-games-warplanes-ww2-dogfight-vr": { "name": "Warplanes: WW2 Dogfight" },
+    "hyperbolic-magnetism-beat-saber": { "name": "Beat Saber" },
+    "ilmxlab-vader-immortal-episode-iii": { "name": "Vader Immortal: Episode III" },
+    "infomediji-d-o-o-deovr-video-player": { "name": "DeoVR Video Player" },
+    "innersloth-llc-among-us-vr": { "name": "Among Us VR" },
+    "insomniac-games-i-28": { "name": "Stormland" },
+    "mighty-coconut-walkabout-mini-golf": { "name": "Walkabout Mini Golf" },
+    "mojang-ab-minecraft-oculus-rift": { "name": "Minecraft", "hidden": true },
+    "moon-mode-spacefolkcity": { "name": "Spacefolk City" },
+    "one-hamsa-racket-nx": { "name": "Racket: Nx" },
+    "pentadimensional-games-sl-megaton-rainfall": { "name": "Megaton Rainfall" },
+    "schell-games-phoenix": { "name": "I Expect You To Die 2" },
+    "schell-games-until-you-fall": { "name": "Until You Fall" },
+    "sketchbox-swarm": { "name": "Swarm" },
+    "space-bullet-dynamics-corporation-vox-machinae": { "name": "Vox Machinae" },
+    "stress-level-zero-inc-bonelab": { "name": "BONELAB" },
+    "the-binary-mill-mini-motor-racing-x": { "name": "Mini Motor Racing X" },
+    "toast-richie-s-plank-experience": { "name": "Richie's Plank Experience" },
+    "triangle-factory-breachers": { "name": "Breachers" },
+    "turtle-rock-studios-grappa-rift": { "name": "Journey of the Gods" },
+    "vertical-robot-red-matter-2": { "name": "Red Matter 2" },
+    "vrchat-vrchat": { "name": "VRChat" },
+    "white-door-games-cosmodread": { "name": "Cosmodread" }
+  }
+}

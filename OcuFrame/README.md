@@ -1,0 +1,84 @@
+# OcuFrame
+
+Play Meta PC (Oculus Rift) games on the Steam Frame. OcuFrame is a fork of Revive's OpenXR
+backend (ReviveXR) plus a launcher that puts the games in your Steam library.
+
+## How it works
+
+- Every game starts through `ReviveInjector.exe` with SteamVR as its OpenXR runtime, for that game
+  only (`XR_RUNTIME_JSON`). Your system's default OpenXR runtime is left alone.
+- Games built on the old Oculus PC SDK (LibOVR) are translated to OpenXR by ReviveXR. The game draws
+  straight into SteamVR's swapchain images, so frames aren't copied, and depth layers are passed on
+  for SteamVR's reprojection.
+- Meta games that already use OpenXR ignore the hook and talk to SteamVR directly.
+- Meta's purchase check still goes through the Meta Horizon Link app, which must be installed and
+  signed in (its `OVRService` running). No Meta headset is needed.
+
+## Changes from Revive 3.2.0
+
+- Builds with Visual Studio 2022 and vcpkg manifest mode (`vcpkg.json`), no user-wide vcpkg setup.
+- Requests OpenXR 1.0 explicitly. With current OpenXR headers Revive asked for 1.1, which SteamVR
+  rejects, so no game could start.
+- Steam Frame controllers are bound through their own profile
+  (`/interaction_profiles/valve/frame_controller`) next to the Index profile, following SteamVR's
+  Touch-to-Frame layout: left X is d-pad down, left Y the other d-pad directions, the menu button is
+  View, and the thumb rest is the Frame's real sensor (gesture detection in games like Lone Echo
+  depends on it). Any path SteamVR rejects is dropped and logged instead of losing all input.
+- Per-game refresh rate (`XR_FB_display_refresh_rate`) and render scale.
+- The game's own resolution setting (`pixelsPerDisplayPixel`) is honored, within the runtime's
+  maximum texture size.
+- The injector takes `/runtime steamvr`, `/refresh <Hz>` and `/scale <x>`, quotes game paths with
+  spaces, passes the game's launch parameters on, and has no console window.
+- Logs failed OpenXR calls, the runtime, headset, render size and bindings.
+
+## Build
+
+```
+powershell -ExecutionPolicy Bypass -File OcuFrame\build.ps1
+```
+
+Needs Visual Studio 2022 (or its Build Tools) with the C++ workload, and Git. The script clones
+vcpkg next to the repository and downloads the Oculus SDK headers if they're missing, builds x64
+Release, and installs the binaries to `..\bin`.
+
+## Use
+
+```
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 list
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 launch "red matter"
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync -Apply
+```
+
+`steam-sync` adds each installed Meta game to Steam as a VR shortcut (it shows up in SteamVR's
+library too). Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
+backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte
+for byte, since that file also holds other apps' shortcuts. Its own entries are tagged `OcuFrame`.
+
+## Per-game profiles
+
+`launcher\profiles.json` sets defaults and per-game overrides, keyed by the store id that `list`
+shows:
+
+| Field         | Meaning                                                    |
+|---------------|------------------------------------------------------------|
+| `name`        | Name in Steam (Meta's manifests don't carry one)           |
+| `refreshHz`   | Closest refresh rate the headset offers is used            |
+| `renderScale` | Multiplies the eye texture size (0.25 to 2.0)              |
+| `hidden`      | Leave the entry out of `list` and Steam                    |
+
+The refresh default is 90 Hz, the rate these games were made for. SteamVR's own supersampling
+setting still applies on top of the render scale.
+
+## Logs
+
+- `%LOCALAPPDATA%\Revive\ReviveInjector.txt`: how the game was started.
+- `%LOCALAPPDATA%\Revive\ReviveXR.txt`: the runtime and headset it reached, render size, bindings,
+  refresh rate and any failed OpenXR call.
+
+## Tools
+
+- `tools\frameprobe`: asks an OpenXR runtime which binding paths a controller profile accepts.
+  SteamVR only answers with a headset connected.
+- `tools\dumpinfo.py`: prints the exception and modules from a crash minidump.
+- `tools\oculus_apps.py`: reads app display names from a copy of the Meta app's local database.

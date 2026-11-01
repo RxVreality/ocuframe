@@ -1,0 +1,365 @@
+<#
+.SYNOPSIS
+OcuFrame: play Meta PC (Rift) games on the Steam Frame through the ReviveXR fork.
+
+.DESCRIPTION
+Every game is started through ReviveInjector with SteamVR as its OpenXR runtime, for that game only.
+Games built on the old Oculus PC SDK (LibOVR) are translated by ReviveXR; games that already use
+OpenXR ignore the hook and talk to SteamVR directly. Per-game refresh rate and render scale come
+from profiles.json.
+
+.EXAMPLE
+.\ocuframe.ps1 list
+.\ocuframe.ps1 install
+.\ocuframe.ps1 launch vader
+.\ocuframe.ps1 steam-sync           # show what would change in the Steam library
+.\ocuframe.ps1 steam-sync -Apply    # write it (Steam must be closed)
+#>
+param(
+    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync')][string]$Command = 'list',
+    [Parameter(Position = 1)][string]$Game,
+    [switch]$Apply
+)
+
+$ErrorActionPreference = 'Stop'
+# This script lives in <repo>\OcuFrame\launcher; builds land in <repo>\Release and get installed next to the repo.
+$Repo = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+$Bin = Join-Path (Split-Path $Repo -Parent) 'bin'
+$Build = Join-Path $Repo 'Release'
+$Injector = Join-Path $Bin 'ReviveInjector.exe'
+$BinFiles = 'ReviveInjector.exe', 'LibReviveXR64.dll', 'LibRevive64.dll', 'openvr_api64.dll'
+$Tag = 'OcuFrame'
+
+function Get-Profiles {
+    $json = Get-Content (Join-Path $PSScriptRoot 'profiles.json') -Raw | ConvertFrom-Json
+    $games = @{}
+    foreach ($p in $json.games.PSObject.Properties) { $games[$p.Name] = $p.Value }
+    [pscustomobject]@{ Defaults = $json.defaults; Games = $games }
+}
+
+function Get-MetaLibraries {
+    $key = 'HKCU:\Software\Oculus VR, LLC\Oculus\Libraries'
+    $default = (Get-ItemProperty $key -ErrorAction SilentlyContinue).DefaultLibrary
+    # The default library first, so a game installed in two libraries resolves to the one Meta's app uses.
+    Get-ChildItem $key -ErrorAction SilentlyContinue | Sort-Object { $_.PSChildName -ne $default } |
+        ForEach-Object { (Get-ItemProperty $_.PSPath).OriginalPath } | Where-Object { $_ -and (Test-Path $_) }
+}
+
+function Get-MetaGames {
+    $profiles = Get-Profiles
+    $seen = @{}
+
+    foreach ($library in Get-MetaLibraries) {
+        $manifests = Join-Path $library 'Manifests'
+        if (-not (Test-Path $manifests)) { continue }
+        foreach ($file in Get-ChildItem $manifests -Filter *.json | Where-Object { $_.Name -notmatch '\.mini\.json$|_assets\.json$' }) {
+            $manifest = Get-Content $file.FullName -Raw | ConvertFrom-Json
+            if ($manifest.packageType -ne 'APP' -or -not $manifest.launchFile -or $seen[$manifest.canonicalName]) { continue }
+
+            $exe = Join-Path $library ('Software\' + $manifest.canonicalName + '\' + ($manifest.launchFile -replace '/', '\'))
+            if (-not (Test-Path $exe)) { continue }
+            $seen[$manifest.canonicalName] = $true
+
+            $gameProfile = $profiles.Games[$manifest.canonicalName]
+            if ($gameProfile.hidden) { continue }
+            $name = if ($gameProfile.name) { $gameProfile.name } else { Get-DisplayName $exe $manifest.canonicalName }
+            [pscustomobject]@{
+                Id          = $manifest.canonicalName
+                Name        = $name
+                Exe         = $exe
+                Parameters  = $manifest.launchParameters
+                RefreshHz   = if ($gameProfile.refreshHz) { $gameProfile.refreshHz } else { $profiles.Defaults.refreshHz }
+                RenderScale = if ($gameProfile.renderScale) { $gameProfile.renderScale } else { $profiles.Defaults.renderScale }
+            }
+        }
+    }
+}
+
+# Meta's manifests have no display name, so use the executable's product name when it looks like one.
+function Get-DisplayName([string]$exe, [string]$id) {
+    $product = (Get-Item $exe).VersionInfo.ProductName
+    if ($product -and $product.Trim() -notmatch '^(UnityPlayer|UE4|UE5|Unreal Engine|Launcher)$') { return $product.Trim() }
+    return (Get-Culture).TextInfo.ToTitleCase(($id -replace '-', ' '))
+}
+
+function Find-Game([string]$query) {
+    if (-not $query) { throw 'Name a game: run "ocuframe.ps1 list" to see them.' }
+    $all = @(Get-MetaGames)
+    $match = @($all | Where-Object { $_.Id -eq $query })
+    if (-not $match) { $match = @($all | Where-Object { $_.Id -like "*$query*" -or $_.Name -like "*$query*" }) }
+    if ($match.Count -eq 0) { throw "No installed Meta game matches '$query'." }
+    if ($match.Count -gt 1) { throw "'$query' matches several games: $($match.Id -join ', ')" }
+    $match[0]
+}
+
+function Get-InjectorArguments($game) {
+    $culture = [Globalization.CultureInfo]::InvariantCulture
+    # The game's own launch parameters from its Meta manifest go after the executable, as Meta's app passes them.
+    ('/openxr /runtime steamvr /refresh {0} /scale {1} "{2}" {3}' -f $game.RefreshHz,
+        ([double]$game.RenderScale).ToString($culture), $game.Exe, $game.Parameters).TrimEnd()
+}
+
+function Install-Binaries {
+    New-Item -ItemType Directory -Force $Bin | Out-Null
+    foreach ($file in $BinFiles) {
+        $source = Join-Path $Build $file
+        if (-not (Test-Path $source)) { throw "$file is missing from $Build; build the Release x64 configuration first." }
+        Copy-Item $source $Bin -Force
+    }
+    Write-Host "Installed $($BinFiles.Count) files to $Bin"
+}
+
+function Start-Game($game) {
+    if (-not (Test-Path $Injector)) { Install-Binaries }
+    $service = Get-Service OVRService -ErrorAction SilentlyContinue
+    if (-not $service -or $service.Status -ne 'Running') {
+        Write-Warning "Meta's OVRService isn't running, so games that check your purchase will refuse to start."
+    }
+
+    Write-Host "Starting $($game.Name) at $($game.RefreshHz) Hz, render scale $($game.RenderScale)"
+    # Wait for the injector only; Start-Process -Wait would also wait for the game it starts.
+    $injector = Start-Process $Injector -ArgumentList (Get-InjectorArguments $game) -PassThru
+    $injector.WaitForExit()
+    $log = Join-Path $env:LOCALAPPDATA 'Revive\ReviveInjector.txt'
+    if ($injector.ExitCode -ne 0) {
+        Get-Content $log -ErrorAction SilentlyContinue
+        throw "The injector failed (exit code $($injector.ExitCode))."
+    }
+    Write-Host "Running. ReviveXR logs to $(Join-Path $env:LOCALAPPDATA 'Revive\ReviveXR.txt')"
+}
+
+# --- Steam shortcuts ---------------------------------------------------------------------------
+
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+
+// Steam's binary KeyValues format, as used by userdata\<id>\config\shortcuts.vdf.
+public class VdfNode
+{
+    public byte Type;     // 0 map, 1 string, 2 int32, 3 float, 7 uint64, 10 int64
+    public string Name;
+    public object Value;
+    public List<VdfNode> Children = new List<VdfNode>();
+
+    public VdfNode Child(string name)
+    {
+        foreach (var c in Children)
+            if (string.Equals(c.Name, name, StringComparison.OrdinalIgnoreCase)) return c;
+        return null;
+    }
+
+    public static VdfNode Read(byte[] data)
+    {
+        using (var r = new BinaryReader(new MemoryStream(data)))
+        {
+            var root = ReadMap(r, "");
+            if (r.BaseStream.Position != r.BaseStream.Length)
+                throw new InvalidDataException("Unexpected data after the end of the file");
+            return root;
+        }
+    }
+
+    static string ReadString(BinaryReader r)
+    {
+        var bytes = new List<byte>();
+        byte b;
+        while ((b = r.ReadByte()) != 0) bytes.Add(b);
+        return Encoding.UTF8.GetString(bytes.ToArray());
+    }
+
+    static VdfNode ReadMap(BinaryReader r, string name)
+    {
+        var node = new VdfNode { Type = 0, Name = name };
+        while (true)
+        {
+            byte type = r.ReadByte();
+            if (type == 8) return node;
+            string key = ReadString(r);
+            var child = new VdfNode { Type = type, Name = key };
+            switch (type)
+            {
+                case 0: child = ReadMap(r, key); break;
+                case 1: child.Value = ReadString(r); break;
+                case 2: child.Value = r.ReadInt32(); break;
+                case 3: child.Value = r.ReadSingle(); break;
+                case 7: child.Value = r.ReadUInt64(); break;
+                case 10: child.Value = r.ReadInt64(); break;
+                default: throw new InvalidDataException("Unsupported value type " + type + " for key " + key);
+            }
+            node.Children.Add(child);
+        }
+    }
+
+    public byte[] Write()
+    {
+        using (var ms = new MemoryStream())
+        using (var w = new BinaryWriter(ms))
+        {
+            WriteChildren(w, this);
+            w.Write((byte)8);
+            return ms.ToArray();
+        }
+    }
+
+    static void WriteString(BinaryWriter w, string s)
+    {
+        w.Write(Encoding.UTF8.GetBytes(s));
+        w.Write((byte)0);
+    }
+
+    static void WriteChildren(BinaryWriter w, VdfNode node)
+    {
+        foreach (var c in node.Children)
+        {
+            w.Write(c.Type);
+            WriteString(w, c.Name);
+            switch (c.Type)
+            {
+                case 0: WriteChildren(w, c); w.Write((byte)8); break;
+                case 1: WriteString(w, (string)c.Value); break;
+                case 2: w.Write((int)c.Value); break;
+                case 3: w.Write((float)c.Value); break;
+                case 7: w.Write((ulong)c.Value); break;
+                case 10: w.Write((long)c.Value); break;
+            }
+        }
+    }
+
+    public static VdfNode Str(string name, string value) { return new VdfNode { Type = 1, Name = name, Value = value }; }
+    public static VdfNode Int(string name, int value) { return new VdfNode { Type = 2, Name = name, Value = value }; }
+
+    // Steam's id for a non-Steam shortcut: CRC-32 of the quoted exe path followed by the name, top bit set.
+    public static int ShortcutAppId(string exe, string name)
+    {
+        uint crc = 0xFFFFFFFF;
+        foreach (byte b in Encoding.UTF8.GetBytes(exe + name))
+        {
+            crc ^= b;
+            for (int i = 0; i < 8; i++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+        }
+        return unchecked((int)(~crc | 0x80000000));
+    }
+}
+'@
+
+function Get-SteamShortcutsPath {
+    $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath -replace '/', '\'
+    $activeUser = (Get-ItemProperty 'HKCU:\Software\Valve\Steam\ActiveProcess' -ErrorAction SilentlyContinue).ActiveUser
+    $userdata = Join-Path $steam 'userdata'
+    $user = if ($activeUser) { Join-Path $userdata $activeUser } else {
+        Get-ChildItem $userdata -Directory | Sort-Object { (Get-Item (Join-Path $_.FullName 'config\localconfig.vdf') -ErrorAction SilentlyContinue).LastWriteTime } -Descending |
+            Select-Object -First 1 -ExpandProperty FullName
+    }
+    Join-Path $user 'config\shortcuts.vdf'
+}
+
+function New-Shortcut($game) {
+    $exe = '"' + $Injector + '"'
+    $entry = New-Object VdfNode
+    $entry.Children.AddRange([VdfNode[]]@(
+        [VdfNode]::Int('appid', [VdfNode]::ShortcutAppId($exe, $game.Name)),
+        [VdfNode]::Str('AppName', $game.Name),
+        [VdfNode]::Str('Exe', $exe),
+        [VdfNode]::Str('StartDir', '"' + $Bin + '\"'),
+        [VdfNode]::Str('icon', $game.Exe),
+        [VdfNode]::Str('ShortcutPath', ''),
+        [VdfNode]::Str('LaunchOptions', (Get-InjectorArguments $game)),
+        [VdfNode]::Int('IsHidden', 0),
+        [VdfNode]::Int('AllowDesktopConfig', 1),
+        [VdfNode]::Int('AllowOverlay', 1),
+        [VdfNode]::Int('OpenVR', 1),
+        [VdfNode]::Int('Devkit', 0),
+        [VdfNode]::Str('DevkitGameID', ''),
+        [VdfNode]::Int('DevkitOverrideAppID', 0),
+        [VdfNode]::Int('LastPlayTime', 0),
+        [VdfNode]::Str('FlatpakAppID', '')
+    ))
+    $tags = New-Object VdfNode
+    $tags.Name = 'tags'
+    $tags.Children.Add([VdfNode]::Str('0', $Tag))
+    $entry.Children.Add($tags)
+    $entry
+}
+
+function Test-OurShortcut($entry) {
+    $tags = $entry.Child('tags')
+    $tags -and ($tags.Children | Where-Object { $_.Value -eq $Tag })
+}
+
+function Sync-Steam {
+    $path = Get-SteamShortcutsPath
+    $original = if (Test-Path $path) { [IO.File]::ReadAllBytes($path) } else { $null }
+
+    if ($original) {
+        $root = [VdfNode]::Read($original)
+        # Refuse to touch a file we can't reproduce exactly; it also holds other apps' shortcuts.
+        if ([Convert]::ToBase64String($root.Write()) -ne [Convert]::ToBase64String($original)) {
+            throw "Can't rewrite $path byte for byte, so it was left alone."
+        }
+        Write-Host "Read $path ($($original.Length) bytes, reproduced exactly)"
+    } else {
+        $root = New-Object VdfNode
+        $shortcutsMap = New-Object VdfNode
+        $shortcutsMap.Name = 'shortcuts'
+        $root.Children.Add($shortcutsMap)
+        Write-Host "$path doesn't exist yet; it will be created"
+    }
+
+    $shortcuts = $root.Child('shortcuts')
+    $existing = @{}
+    foreach ($entry in $shortcuts.Children) {
+        if (Test-OurShortcut $entry) { $existing[$entry.Child('AppName').Value] = $entry }
+    }
+
+    $kept = New-Object 'System.Collections.Generic.List[VdfNode]'
+    foreach ($entry in $shortcuts.Children) { if (-not (Test-OurShortcut $entry)) { $kept.Add($entry) } }
+
+    $games = @(Get-MetaGames)
+    foreach ($game in $games) {
+        $new = New-Shortcut $game
+        $old = $existing[$game.Name]
+        if ($old) {
+            # Keep what Steam tracks itself, such as when the game was last played.
+            $new.Child('LastPlayTime').Value = $old.Child('LastPlayTime').Value
+            $state = if ($old.Child('LaunchOptions').Value -eq $new.Child('LaunchOptions').Value -and $old.Child('Exe').Value -eq $new.Child('Exe').Value) { 'unchanged' } else { 'update' }
+        } else { $state = 'add' }
+        Write-Host ('  {0,-9} {1}' -f $state, $game.Name)
+        $kept.Add($new)
+    }
+    foreach ($name in $existing.Keys) {
+        if (-not ($games | Where-Object Name -eq $name)) { Write-Host ('  {0,-9} {1} (no longer installed)' -f 'remove', $name) }
+    }
+
+    # Steam wants consecutive "0", "1", ... keys.
+    for ($i = 0; $i -lt $kept.Count; $i++) { $kept[$i].Name = [string]$i }
+    $shortcuts.Children = $kept
+
+    if (-not $Apply) {
+        Write-Host "`nNothing written. Run again with -Apply while Steam is closed to update the Steam library."
+        return
+    }
+    if (Get-Process steam -ErrorAction SilentlyContinue) {
+        throw 'Close Steam first: it rewrites shortcuts.vdf on exit and would undo the change.'
+    }
+    if ($original) {
+        $backup = "$path.ocuframe-$(Get-Date -Format yyyyMMdd-HHmmss).bak"
+        [IO.File]::WriteAllBytes($backup, $original)
+        Write-Host "Backed up the old file to $backup"
+    }
+    if (-not (Test-Path $Injector)) { Install-Binaries }
+    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
+    [IO.File]::WriteAllBytes($path, $root.Write())
+    Write-Host "Wrote $path. Start Steam to see the games in your library and in SteamVR."
+}
+
+switch ($Command) {
+    'list' {
+        Get-MetaGames | Sort-Object Name | Format-Table Name, Id, RefreshHz, RenderScale -AutoSize
+    }
+    'install' { Install-Binaries }
+    'launch' { Start-Game (Find-Game $Game) }
+    'steam-sync' { Sync-Steam }
+}

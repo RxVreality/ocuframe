@@ -276,3 +276,7 @@ LibOVRProxy/OVR_CAPIShim.c
 
 # vcpkg manifest-mode install folder
 vcpkg_installed/
+
+# OcuFrame tool build outputs
+OcuFrame/tools/frameprobe/*.exe
+OcuFrame/tools/frameprobe/*.obj

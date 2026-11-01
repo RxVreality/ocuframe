@@ -109,7 +109,9 @@
       <AdditionalIncludeDirectories>$(Externals)openvr\headers</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <!-- Windowless so a launch from Steam doesn't flash a console; it logs to ReviveInjector.txt -->
+      <SubSystem>Windows</SubSystem>
+      <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>Shlwapi.lib;Shell32.lib;Advapi32.lib</AdditionalDependencies>
@@ -128,7 +130,8 @@
       <AdditionalIncludeDirectories>$(Externals)openvr\headers</AdditionalIncludeDirectories>
     </ClCompile>
     <Link>
-      <SubSystem>Console</SubSystem>
+      <SubSystem>Windows</SubSystem>
+      <EntryPointSymbol>wmainCRTStartup</EntryPointSymbol>
       <EnableCOMDATFolding>true</EnableCOMDATFolding>
       <OptimizeReferences>true</OptimizeReferences>
       <AdditionalDependencies>Shlwapi.lib;Shell32.lib;Advapi32.lib</AdditionalDependencies>
