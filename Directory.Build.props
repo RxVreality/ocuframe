@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Dependencies come from vcpkg in manifest mode (vcpkg.json), so no user-wide
+       "vcpkg integrate install" is needed. vcpkg is found through VCPKG_ROOT or a
+       sibling "vcpkg" folder next to this repository. -->
+  <PropertyGroup>
+    <ReviveVcpkgRoot Condition="'$(VCPKG_ROOT)' != ''">$(VCPKG_ROOT)\</ReviveVcpkgRoot>
+    <ReviveVcpkgRoot Condition="'$(ReviveVcpkgRoot)' == ''">$(MSBuildThisFileDirectory)..\vcpkg\</ReviveVcpkgRoot>
+    <VcpkgEnableManifest>true</VcpkgEnableManifest>
+    <VcpkgManifestRoot>$(MSBuildThisFileDirectory)</VcpkgManifestRoot>
+    <VcpkgInstalledDir>$(MSBuildThisFileDirectory)vcpkg_installed\</VcpkgInstalledDir>
+  </PropertyGroup>
+  <Import Project="$(ReviveVcpkgRoot)scripts\buildsystems\msbuild\vcpkg.props" Condition="Exists('$(ReviveVcpkgRoot)scripts\buildsystems\msbuild\vcpkg.props')" />
+</Project>

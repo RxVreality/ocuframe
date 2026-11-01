@@ -273,3 +273,6 @@ msvc_make.bat
 
 # Ignore generated proxy file
 LibOVRProxy/OVR_CAPIShim.c
+
+# vcpkg manifest-mode install folder
+vcpkg_installed/

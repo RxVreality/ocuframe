@@ -1,0 +1,9 @@
+{
+  "name": "revive-frame",
+  "version-string": "0.1.0",
+  "dependencies": [
+    "detours",
+    "glfw3",
+    "openxr-loader"
+  ]
+}
