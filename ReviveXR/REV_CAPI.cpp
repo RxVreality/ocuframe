@@ -835,11 +835,21 @@ OVR_PUBLIC_FUNCTION(ovrSizei) ovr_GetFovTextureSize(ovrSession session, ovrEyeTy
 {
 	REV_TRACE(ovr_GetFovTextureSize);
 
-	// TODO: Add support for pixelsPerDisplayPixel
+	// The game's own pixel density (its resolution setting) on top of the runtime's recommended size,
+	// scaled by the per-game profile and kept within what the runtime can allocate.
+	float density = pixelsPerDisplayPixel > 0.0f ? pixelsPerDisplayPixel : 1.0f;
+	density *= session->RenderScale;
+
 	ovrSizei size = {
-		(int)(session->PixelsPerTan[eye].x * (fov.LeftTan + fov.RightTan)),
-		(int)(session->PixelsPerTan[eye].y * (fov.UpTan + fov.DownTan)),
+		(int)(session->PixelsPerTan[eye].x * (fov.LeftTan + fov.RightTan) * density),
+		(int)(session->PixelsPerTan[eye].y * (fov.UpTan + fov.DownTan) * density),
 	};
+
+	const XrViewConfigurationView& view = session->ViewConfigs[eye];
+	if (view.maxImageRectWidth && size.w > (int)view.maxImageRectWidth)
+		size.w = (int)view.maxImageRectWidth;
+	if (view.maxImageRectHeight && size.h > (int)view.maxImageRectHeight)
+		size.h = (int)view.maxImageRectHeight;
 	return size;
 }
 

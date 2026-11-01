@@ -7,6 +7,10 @@
 #include <map>
 #include <vector>
 
+// Valve's Steam Frame controller profile. SteamVR ships it, but it isn't in the public
+// OpenXR registry yet, so the headers have no name for it.
+#define REV_VALVE_FRAME_CONTROLLER_EXTENSION_NAME "XR_VALVE_frame_controller_interaction"
+
 class Runtime
 {
 public:
@@ -47,6 +51,8 @@ public:
 	bool CompositionCylinder;
 	bool AudioDevice;
 	bool ColorSpace;
+	bool FrameController;
+	bool DisplayRefreshRate;
 
 	uint32_t MinorVersion;
 

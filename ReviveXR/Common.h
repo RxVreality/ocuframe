@@ -1,6 +1,7 @@
 #pragma once
 
 #include "OVR_CAPI.h"
+#include "Log.h"
 #include "microprofile.h"
 
 #include <openxr/openxr.h>
@@ -40,7 +41,10 @@ extern XrResult g_LastResult;
 	{ \
 		g_LastResult = (x); \
 		assertmsg(XR_SUCCEEDED(g_LastResult), ResultToString(g_LastResult)); \
-		if (XR_FAILED(g_LastResult)) return ResultToOvrResult(g_LastResult); \
+		if (XR_FAILED(g_LastResult)) { \
+			RevLog("%s(%d): %s failed: %ls", __FILE__, __LINE__, #x, ResultToString(g_LastResult)); \
+			return ResultToOvrResult(g_LastResult); \
+		} \
 	}
 
 #define CHK_OVR(x) \
@@ -65,6 +69,7 @@ extern XrResult g_LastResult;
 		CHK_XR(xrGetInstanceProcAddr(instance, "xr" #func, (PFN_xrVoidFunction*)&##func));
 
 ovrResult ResultToOvrResult(XrResult error);
+float GetEnvFloat(const char* name, float fallback);
 XrTime AbsTimeToXrTime(XrInstance instance, double absTime);
 XrPath GetXrPath(const char* path);
 XrPath GetXrPath(std::string path);

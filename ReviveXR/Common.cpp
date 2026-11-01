@@ -71,6 +71,17 @@ ovrResult ResultToOvrResult(XrResult error)
 	}
 }
 
+float GetEnvFloat(const char* name, float fallback)
+{
+	char value[64];
+	if (!GetEnvironmentVariableA(name, value, sizeof(value)))
+		return fallback;
+
+	char* end = nullptr;
+	float result = strtof(value, &end);
+	return end != value ? result : fallback;
+}
+
 XrTime AbsTimeToXrTime(XrInstance instance, double absTime)
 {
 	XR_FUNCTION(instance, ConvertWin32PerformanceCounterToTimeKHR);

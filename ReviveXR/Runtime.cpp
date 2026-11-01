@@ -26,7 +26,9 @@ const char* Runtime::s_optional_extensions[] = {
 	XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME,
 	XR_EPIC_VIEW_CONFIGURATION_FOV_EXTENSION_NAME,
 	XR_OCULUS_AUDIO_DEVICE_GUID_EXTENSION_NAME,
-	XR_FB_COLOR_SPACE_EXTENSION_NAME
+	XR_FB_COLOR_SPACE_EXTENSION_NAME,
+	XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME,
+	REV_VALVE_FRAME_CONTROLLER_EXTENSION_NAME
 };
 
 Runtime::HackInfo Runtime::s_known_hacks[] = {
@@ -48,6 +50,13 @@ ovrResult Runtime::CreateInstance(XrInstance* out_Instance, const ovrInitParams*
 {
 	MinorVersion = params && params->Flags & ovrInit_RequestVersion ?
 		params->RequestedMinorVersion : OVR_MINOR_VERSION;
+	RevLog("ovr_Initialize: game requested LibOVR 1.%u (flags 0x%x)", MinorVersion, params ? params->Flags : 0);
+
+	char runtimeJson[MAX_PATH];
+	if (GetEnvironmentVariableA("XR_RUNTIME_JSON", runtimeJson, MAX_PATH))
+		RevLog("XR_RUNTIME_JSON=%s", runtimeJson);
+	else
+		RevLog("XR_RUNTIME_JSON not set, using the system's active OpenXR runtime");
 
 	uint32_t size;
 	std::vector<XrExtensionProperties> properties;
@@ -79,9 +88,13 @@ ovrResult Runtime::CreateInstance(XrInstance* out_Instance, const ovrInitParams*
 	CompositionCylinder = Supports(XR_KHR_COMPOSITION_LAYER_CYLINDER_EXTENSION_NAME);
 	AudioDevice = Supports(XR_OCULUS_AUDIO_DEVICE_GUID_EXTENSION_NAME);
 	ColorSpace = Supports(XR_FB_COLOR_SPACE_EXTENSION_NAME);
+	FrameController = Supports(REV_VALVE_FRAME_CONTROLLER_EXTENSION_NAME);
+	DisplayRefreshRate = Supports(XR_FB_DISPLAY_REFRESH_RATE_EXTENSION_NAME);
 
 	XrInstanceCreateInfo createInfo = XR_TYPE(INSTANCE_CREATE_INFO);
-	createInfo.applicationInfo = { "Revive", REV_VERSION_INT, "Revive", REV_VERSION_INT, XR_CURRENT_API_VERSION };
+	// Revive only uses OpenXR 1.0 features. Asking for XR_CURRENT_API_VERSION would request 1.1 with
+	// current headers, which runtimes that only implement 1.0 (SteamVR) reject.
+	createInfo.applicationInfo = { "Revive", REV_VERSION_INT, "Revive", REV_VERSION_INT, XR_API_VERSION_1_0 };
 	createInfo.enabledExtensionCount = (uint32_t)m_extensions.size();
 	createInfo.enabledExtensionNames = m_extensions.data();
 	CHK_XR(xrCreateInstance(&createInfo, out_Instance));
@@ -92,6 +105,10 @@ ovrResult Runtime::CreateInstance(XrInstance* out_Instance, const ovrInitParams*
 
 	XrInstanceProperties props = XR_TYPE(INSTANCE_PROPERTIES);
 	CHK_XR(xrGetInstanceProperties(*out_Instance, &props));
+	RevLog("OpenXR runtime: %s %u.%u.%u", props.runtimeName, XR_VERSION_MAJOR(props.runtimeVersion),
+		XR_VERSION_MINOR(props.runtimeVersion), XR_VERSION_PATCH(props.runtimeVersion));
+	for (const char* extension : m_extensions)
+		RevLog("  enabled %s", extension);
 
 	for (auto& hack : s_known_hacks)
 	{

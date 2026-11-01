@@ -32,16 +32,58 @@ InputManager::InputManager(XrInstance instance)
 
 		std::vector<XrActionSuggestedBinding> bindings;
 		XrPath profile = device->GetSuggestedBindings(bindings);
-		if (!profile)
-			continue;
+		if (profile)
+			SuggestBindings(instance, profile, bindings);
 
-		XrInteractionProfileSuggestedBinding suggestedBinding = XR_TYPE(INTERACTION_PROFILE_SUGGESTED_BINDING);
-		suggestedBinding.countSuggestedBindings = (uint32_t)bindings.size();
-		suggestedBinding.suggestedBindings = bindings.data();
-		suggestedBinding.interactionProfile = profile;
-		XrResult rs = xrSuggestInteractionProfileBindings(instance, &suggestedBinding);
-		assert(XR_SUCCEEDED(rs));
+		std::vector<XrActionSuggestedBinding> nativeBindings;
+		XrPath nativeProfile = device->GetNativeSuggestedBindings(nativeBindings);
+		if (nativeProfile)
+			SuggestBindings(instance, nativeProfile, nativeBindings);
 	}
+}
+
+void InputManager::SuggestBindings(XrInstance instance, XrPath profile, std::vector<XrActionSuggestedBinding> bindings)
+{
+	auto pathName = [instance](XrPath path)
+	{
+		char name[XR_MAX_PATH_LENGTH];
+		uint32_t length = 0;
+		if (XR_FAILED(xrPathToString(instance, path, XR_MAX_PATH_LENGTH, &length, name)))
+			return std::string("(invalid path)");
+		return std::string(name);
+	};
+
+	XrInteractionProfileSuggestedBinding suggestedBinding = XR_TYPE(INTERACTION_PROFILE_SUGGESTED_BINDING);
+	suggestedBinding.interactionProfile = profile;
+	suggestedBinding.countSuggestedBindings = (uint32_t)bindings.size();
+	suggestedBinding.suggestedBindings = bindings.data();
+	XrResult rs = xrSuggestInteractionProfileBindings(instance, &suggestedBinding);
+	if (rs != XR_ERROR_PATH_UNSUPPORTED)
+	{
+		RevLog("Suggested %zu bindings for %s: %ls", bindings.size(), pathName(profile).c_str(), ResultToString(rs));
+		return;
+	}
+
+	// A single unsupported path rejects the whole suggestion. Each call replaces the previous suggestion
+	// for the profile, so try the bindings one at a time to find the bad ones, then suggest the rest.
+	std::vector<XrActionSuggestedBinding> supported;
+	for (const XrActionSuggestedBinding& binding : bindings)
+	{
+		suggestedBinding.countSuggestedBindings = 1;
+		suggestedBinding.suggestedBindings = &binding;
+		if (XR_SUCCEEDED(xrSuggestInteractionProfileBindings(instance, &suggestedBinding)))
+			supported.push_back(binding);
+		else
+			RevLog("  %s has no %s, dropped", pathName(profile).c_str(), pathName(binding.binding).c_str());
+	}
+
+	if (supported.empty())
+		return;
+
+	suggestedBinding.countSuggestedBindings = (uint32_t)supported.size();
+	suggestedBinding.suggestedBindings = supported.data();
+	rs = xrSuggestInteractionProfileBindings(instance, &suggestedBinding);
+	RevLog("Suggested %zu of %zu bindings for %s: %ls", supported.size(), bindings.size(), pathName(profile).c_str(), ResultToString(rs));
 }
 
 InputManager::~InputManager()
@@ -514,6 +556,59 @@ XrPath InputManager::OculusTouch::GetSuggestedBindings(std::vector<XrActionSugge
 		return GetXrPath("/interaction_profiles/microsoft/motion_controller");
 	else
 		return GetXrPath("/interaction_profiles/oculus/touch_controller");
+}
+
+XrPath InputManager::OculusTouch::GetNativeSuggestedBindings(std::vector<XrActionSuggestedBinding>& outBindings) const
+{
+	if (!Runtime::Get().FrameController)
+		return XR_NULL_PATH;
+
+	std::string prefixes[ovrHand_Count] = { "/user/hand/left", "/user/hand/right" };
+
+#define ADD_BINDING(action, path) outBindings.push_back(XrActionSuggestedBinding{ action, GetXrPath(path) })
+
+	// Steam Frame controllers have A, B, X and Y on the right hand and a d-pad in their place on the left.
+	// This follows SteamVR's own Touch-to-Frame remapping: left X is d-pad down, left Y is any other d-pad
+	// direction, right B also answers to X and Y, and the left menu button is View.
+	ADD_BINDING(m_Button_Enter, "/user/hand/left/input/view/click");
+	ADD_BINDING(m_Button_Home, "/user/hand/right/input/menu/click");
+
+	ADD_BINDING(m_Button_AX, "/user/hand/left/input/dpad_down/click");
+	ADD_BINDING(m_Touch_AX, "/user/hand/left/input/dpad_down/touch");
+	for (const char* direction : { "up", "left", "right" })
+	{
+		ADD_BINDING(m_Button_BY, std::string("/user/hand/left/input/dpad_") + direction + "/click");
+		ADD_BINDING(m_Touch_BY, std::string("/user/hand/left/input/dpad_") + direction + "/touch");
+	}
+
+	ADD_BINDING(m_Button_AX, "/user/hand/right/input/a/click");
+	ADD_BINDING(m_Touch_AX, "/user/hand/right/input/a/touch");
+	for (const char* button : { "b", "x", "y" })
+	{
+		ADD_BINDING(m_Button_BY, std::string("/user/hand/right/input/") + button + "/click");
+		ADD_BINDING(m_Touch_BY, std::string("/user/hand/right/input/") + button + "/touch");
+	}
+
+	for (int i = 0; i < ovrHand_Count; i++)
+	{
+		ADD_BINDING(m_Thumbstick, prefixes[i] + "/input/thumbstick");
+		ADD_BINDING(m_Button_Thumb, prefixes[i] + "/input/thumbstick/click");
+		ADD_BINDING(m_Touch_Thumb, prefixes[i] + "/input/thumbstick/touch");
+		// A real thumb rest sensor, unlike the trackpad stand-in the Index profile needs.
+		ADD_BINDING(m_Touch_ThumbRest, prefixes[i] + "/input/thumbrest/touch");
+		// SteamVR's driver calls the Frame's grip "grip" while OpenXR profiles usually say "squeeze".
+		// Suggest both; SuggestBindings() drops whichever the profile doesn't have.
+		ADD_BINDING(m_HandTrigger, prefixes[i] + "/input/squeeze/value");
+		ADD_BINDING(m_HandTrigger, prefixes[i] + "/input/grip/value");
+		ADD_BINDING(m_Touch_IndexTrigger, prefixes[i] + "/input/trigger/touch");
+		ADD_BINDING(m_IndexTrigger, prefixes[i] + "/input/trigger/value");
+		ADD_BINDING(m_Pose, prefixes[i] + "/input/aim/pose");
+		ADD_BINDING(m_Vibration, prefixes[i] + "/output/haptic");
+	}
+
+#undef ADD_BINDING
+
+	return GetXrPath("/interaction_profiles/valve/frame_controller");
 }
 
 void InputManager::OculusTouch::GetActionSpaces(XrSession session, std::vector<XrSpace>& outSpaces) const

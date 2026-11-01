@@ -12,6 +12,7 @@
 #include <openxr/openxr_platform.h>
 #include <wrl/client.h>
 #include <chrono>
+#include <cmath>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -26,6 +27,16 @@ ovrResult ovrHmdStruct::InitSession(XrInstance instance)
 	CurrentFrame = FrameStats;
 	Instance = instance;
 	TrackingOrigin = ovrTrackingOrigin_EyeLevel;
+
+	RenderScale = GetEnvFloat("OCUFRAME_RENDER_SCALE", 1.0f);
+	if (RenderScale < 0.25f || RenderScale > 2.0f)
+	{
+		RevLog("Ignoring OCUFRAME_RENDER_SCALE=%.2f, expected 0.25 to 2.0", RenderScale);
+		RenderScale = 1.0f;
+	}
+	RequestedRefreshRate = GetEnvFloat("OCUFRAME_REFRESH_HZ", 0.0f);
+	RevLog("Profile: render scale %.2f, refresh %s", RenderScale,
+		RequestedRefreshRate > 0.0f ? std::to_string(RequestedRefreshRate).c_str() : "runtime default");
 	SystemProperties = XR_TYPE(SYSTEM_PROPERTIES);
 	SystemColorSpace = XR_TYPE(SYSTEM_COLOR_SPACE_PROPERTIES_FB);
 
@@ -48,6 +59,9 @@ ovrResult ovrHmdStruct::InitSession(XrInstance instance)
 	uint32_t numViews;
 	CHK_XR(xrEnumerateViewConfigurationViews(Instance, System, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, ovrEye_Count, &numViews, ViewConfigs));
 	assert(numViews == ovrEye_Count);
+	RevLog("Headset: %s, recommended %ux%u per eye (max %ux%u)", SystemProperties.systemName,
+		ViewConfigs[0].recommendedImageRectWidth, ViewConfigs[0].recommendedImageRectHeight,
+		ViewConfigs[0].maxImageRectWidth, ViewConfigs[0].maxImageRectHeight);
 
 	XrGraphicsRequirementsD3D11KHR graphicsReq = XR_TYPE(GRAPHICS_REQUIREMENTS_D3D11_KHR);
 	CHK_XR(GetD3D11GraphicsRequirementsKHR(Instance, System, &graphicsReq));
@@ -153,6 +167,9 @@ ovrResult ovrHmdStruct::StartSession(void* graphicsBinding)
 	CHK_XR(xrCreateSession(Instance, &createInfo, &Session));
 	memset(&SessionStatus, 0, sizeof(SessionStatus));
 
+	// A refresh rate the headset can't do shouldn't stop the game, so failures are only logged.
+	ApplyRefreshRate();
+
 	// Attach it to the InputManager
 	if (Input)
 		Input->AttachSession(Session);
@@ -246,6 +263,33 @@ ovrResult ovrHmdStruct::LocateViews(XrView out_Views[ovrEye_Count], XrViewStateF
 	assert(numViews == ovrEye_Count);
 	if (out_Flags)
 		*out_Flags = viewState.viewStateFlags;
+	return ovrSuccess;
+}
+
+ovrResult ovrHmdStruct::ApplyRefreshRate()
+{
+	if (RequestedRefreshRate <= 0.0f || !Runtime::Get().DisplayRefreshRate)
+		return ovrSuccess;
+
+	XR_FUNCTION(Instance, EnumerateDisplayRefreshRatesFB);
+	XR_FUNCTION(Instance, RequestDisplayRefreshRateFB);
+
+	uint32_t count = 0;
+	CHK_XR(EnumerateDisplayRefreshRatesFB(Session, 0, &count, nullptr));
+	std::vector<float> rates(count);
+	CHK_XR(EnumerateDisplayRefreshRatesFB(Session, count, &count, rates.data()));
+	if (rates.empty())
+		return ovrError_Unsupported;
+
+	float closest = rates[0];
+	for (float rate : rates)
+	{
+		if (fabsf(rate - RequestedRefreshRate) < fabsf(closest - RequestedRefreshRate))
+			closest = rate;
+	}
+
+	CHK_XR(RequestDisplayRefreshRateFB(Session, closest));
+	RevLog("Refresh rate: requested %.1f Hz, set %.1f Hz (%u available)", RequestedRefreshRate, closest, count);
 	return ovrSuccess;
 }
 

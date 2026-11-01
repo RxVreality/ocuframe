@@ -25,6 +25,9 @@ public:
 
 		// Bindings
 		virtual XrPath GetSuggestedBindings(std::vector<XrActionSuggestedBinding>& outBindings) const { return XR_NULL_PATH; }
+		// Bindings for the headset's own controllers, suggested next to the ones above so the
+		// runtime can pick whichever profile matches the hardware.
+		virtual XrPath GetNativeSuggestedBindings(std::vector<XrActionSuggestedBinding>& outBindings) const { return XR_NULL_PATH; }
 		virtual void GetActionSpaces(XrSession session, std::vector<XrSpace>& outSpaces) const { }
 		virtual void GetActiveSets(std::vector<XrActiveActionSet>& outSets) const { }
 
@@ -73,6 +76,7 @@ public:
 		virtual bool IsConnected() const override;
 		virtual void GetInputState(XrSession session, ovrControllerType controllerType, ovrInputState* inputState) override;
 		virtual XrPath GetSuggestedBindings(std::vector<XrActionSuggestedBinding>& outBindings) const override;
+		virtual XrPath GetNativeSuggestedBindings(std::vector<XrActionSuggestedBinding>& outBindings) const override;
 		virtual void GetActionSpaces(XrSession session, std::vector<XrSpace>& outSpaces) const override;
 		virtual void GetActiveSets(std::vector<XrActiveActionSet>& outSets) const override;
 
@@ -183,6 +187,8 @@ public:
 
 protected:
 	static XrPath s_SubActionPaths[ovrHand_Count];
+
+	static void SuggestBindings(XrInstance instance, XrPath profile, std::vector<XrActionSuggestedBinding> bindings);
 
 	Action m_ControllerPose;
 	std::vector<InputDevice*> m_InputDevices;

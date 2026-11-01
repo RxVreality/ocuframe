@@ -17,6 +17,33 @@ extern FILE* g_LogFile;
 
 FILE* g_LogFile = NULL;
 
+// Resolve the OpenXR runtime manifest for the "/runtime" option: "steamvr" or a path to a runtime .json.
+bool GetRuntimeManifest(const wchar_t* runtime, std::wstring& outManifest)
+{
+	if (_wcsicmp(runtime, L"steamvr") == 0)
+	{
+		char steamvr[MAX_PATH];
+		uint32_t required = 0;
+		if (!vr::VR_GetRuntimePath(steamvr, MAX_PATH, &required))
+		{
+			LOG("SteamVR runtime not found\n");
+			return false;
+		}
+		outManifest = std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t>().from_bytes(steamvr) + L"\\steamxr_win64.json";
+	}
+	else
+	{
+		outManifest = runtime;
+	}
+
+	if (!PathFileExists(outManifest.c_str()))
+	{
+		LOG("OpenXR runtime manifest not found: %ls\n", outManifest.c_str());
+		return false;
+	}
+	return true;
+}
+
 bool GetOculusBasePath(PWCHAR path, DWORD length)
 {
 	LONG error = ERROR_SUCCESS;
@@ -236,6 +263,15 @@ int wmain(int argc, wchar_t *argv[]) {
 		else if (wcscmp(argv[i], L"/debug") == 0)
 		{
 			debug = true;
+		}
+		else if (wcscmp(argv[i], L"/runtime") == 0 && i + 1 < argc)
+		{
+			// Point only this game at the given OpenXR runtime; the system default is left alone.
+			std::wstring manifest;
+			if (!GetRuntimeManifest(argv[++i], manifest))
+				return -1;
+			SetEnvironmentVariable(L"XR_RUNTIME_JSON", manifest.c_str());
+			LOG("Using OpenXR runtime: %ls\n", manifest.c_str());
 		}
 		else
 		{

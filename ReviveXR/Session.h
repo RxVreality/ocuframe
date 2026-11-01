@@ -71,6 +71,10 @@ struct ovrHmdStruct
 	ovrVector2f PixelsPerTan[ovrEye_Count];
 	std::vector<int64_t> SupportedFormats;
 
+	// Per-game profile, set by the launcher through OCUFRAME_RENDER_SCALE and OCUFRAME_REFRESH_HZ
+	float RenderScale;
+	float RequestedRefreshRate;
+
 	// Session status
 	std::atomic<SessionStatusBits> SessionStatus;
 
@@ -86,6 +90,7 @@ struct ovrHmdStruct
 	ovrResult EndSession();
 	ovrResult DestroySession();
 
+	ovrResult ApplyRefreshRate();
 	ovrResult UpdateStencil(ovrEyeType view, XrVisibilityMaskTypeKHR type);
 	ovrResult LocateViews(XrView out_Views[ovrEye_Count], XrViewStateFlags* out_Flags = nullptr) const;
 	ovrResult RecenterSpace(ovrTrackingOrigin origin, XrSpace anchor, ovrPosef offset = OVR::Posef::Identity());
