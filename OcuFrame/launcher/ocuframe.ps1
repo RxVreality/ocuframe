@@ -113,10 +113,12 @@ function Find-Game([string]$query) {
     $match[0]
 }
 
-function Get-InjectorArguments($game) {
+function Get-InjectorArguments($game, [switch]$Wait) {
     $culture = [Globalization.CultureInfo]::InvariantCulture
+    # /wait keeps the injector running until the game exits, so Steam tracks the game as running.
+    $waitFlag = if ($Wait) { '/wait ' } else { '' }
     # The game's own launch parameters from its Meta manifest go after the executable, as Meta's app passes them.
-    ('/openxr /runtime steamvr /refresh {0} /scale {1} "{2}" {3}' -f $game.RefreshHz,
+    ('/openxr /runtime steamvr {0}/refresh {1} /scale {2} "{3}" {4}' -f $waitFlag, $game.RefreshHz,
         ([double]$game.RenderScale).ToString($culture), $game.Exe, $game.Parameters).TrimEnd()
 }
 
@@ -287,7 +289,7 @@ function New-Shortcut($game) {
         [VdfNode]::Str('StartDir', '"' + $Bin + '\"'),
         [VdfNode]::Str('icon', $game.Exe),
         [VdfNode]::Str('ShortcutPath', ''),
-        [VdfNode]::Str('LaunchOptions', (Get-InjectorArguments $game)),
+        [VdfNode]::Str('LaunchOptions', (Get-InjectorArguments $game -Wait)),
         [VdfNode]::Int('IsHidden', 0),
         [VdfNode]::Int('AllowDesktopConfig', 1),
         [VdfNode]::Int('AllowOverlay', 1),
@@ -303,6 +305,23 @@ function New-Shortcut($game) {
     $tags.Children.Add([VdfNode]::Str('0', $Tag))
     $entry.Children.Add($tags)
     $entry
+}
+
+# Names of the games installed through Steam itself, from each library's app manifests.
+function Get-SteamAppNames {
+    $steam = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamPath -replace '/', '\'
+    $folders = @(Join-Path $steam 'steamapps')
+    $libraries = Join-Path $steam 'steamapps\libraryfolders.vdf'
+    if (Test-Path $libraries) {
+        foreach ($m in [regex]::Matches((Get-Content $libraries -Raw), '"path"\s+"([^"]+)"')) {
+            $folders += Join-Path ($m.Groups[1].Value -replace '\\\\', '\') 'steamapps'
+        }
+    }
+    foreach ($folder in $folders | Sort-Object -Unique | Where-Object { Test-Path $_ }) {
+        foreach ($manifest in Get-ChildItem $folder -Filter 'appmanifest_*.acf') {
+            if ((Get-Content $manifest.FullName -Raw) -match '"name"\s+"([^"]+)"') { $Matches[1] }
+        }
+    }
 }
 
 function Test-OurShortcut($entry) {
@@ -338,8 +357,15 @@ function Sync-Steam {
     $kept = New-Object 'System.Collections.Generic.List[VdfNode]'
     foreach ($entry in $shortcuts.Children) { if (-not (Test-OurShortcut $entry)) { $kept.Add($entry) } }
 
+    # A name already used by another shortcut (Venture's Quest versions, say) or a Steam game gets
+    # " (Rift)" so the two entries can be told apart.
+    $taken = New-Object 'System.Collections.Generic.HashSet[string]' ([StringComparer]::OrdinalIgnoreCase)
+    foreach ($entry in $kept) { [void]$taken.Add($entry.Child('AppName').Value) }
+    foreach ($name in Get-SteamAppNames) { [void]$taken.Add($name) }
+
     $games = @(Get-MetaGames)
     foreach ($game in $games) {
+        if ($taken.Contains($game.Name)) { $game.Name = "$($game.Name) (Rift)" }
         $new = New-Shortcut $game
         $old = $existing[$game.Name]
         if ($old) {

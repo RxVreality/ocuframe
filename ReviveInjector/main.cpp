@@ -234,6 +234,7 @@ int wmain(int argc, wchar_t *argv[]) {
 	PathRemoveFileSpecA(moduleDir);
 
 	bool debug = false;
+	bool wait = false;
 	StringArray dlls;
 	std::string appKey;
 	wchar_t path[MAX_PATH] = { 0 };
@@ -271,6 +272,11 @@ int wmain(int argc, wchar_t *argv[]) {
 		else if (wcscmp(argv[i], L"/debug") == 0)
 		{
 			debug = true;
+		}
+		else if (wcscmp(argv[i], L"/wait") == 0)
+		{
+			// Stay running until the game exits, so a launcher like Steam sees the game as running.
+			wait = true;
 		}
 		else if (wcscmp(argv[i], L"/runtime") == 0 && i + 1 < argc)
 		{
@@ -378,5 +384,15 @@ int wmain(int argc, wchar_t *argv[]) {
 			vr::VR_Shutdown();
 		}
 	}
-	return 0;
+
+	DWORD exitCode = 0;
+	if (wait)
+	{
+		WaitForSingleObject(pi.hProcess, INFINITE);
+		GetExitCodeProcess(pi.hProcess, &exitCode);
+		LOG("Game exited with code %lu\n", exitCode);
+	}
+	CloseHandle(pi.hThread);
+	CloseHandle(pi.hProcess);
+	return (int)exitCode;
 }

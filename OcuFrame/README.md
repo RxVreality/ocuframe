@@ -27,8 +27,11 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
 - Per-game refresh rate (`XR_FB_display_refresh_rate`) and render scale.
 - The game's own resolution setting (`pixelsPerDisplayPixel`) is honored, within the runtime's
   maximum texture size.
-- The injector takes `/runtime steamvr`, `/refresh <Hz>` and `/scale <x>`, quotes game paths with
-  spaces, passes the game's launch parameters on, and has no console window.
+- The injector takes `/runtime steamvr`, `/refresh <Hz>`, `/scale <x>` and `/wait` (stay running
+  until the game exits, so Steam tracks it), quotes game paths with spaces, passes the game's launch
+  parameters on, and has no console window.
+- Unreal games are launched on their real `-Shipping.exe`; their launcher stub would start the game
+  as a child process the injector can't follow.
 - Logs failed OpenXR calls, the runtime, headset, render size and bindings.
 
 ## Build
@@ -54,6 +57,8 @@ powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sy
 library too). Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
 backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte
 for byte, since that file also holds other apps' shortcuts. Its own entries are tagged `OcuFrame`.
+A name already used by another shortcut or an installed Steam game gets " (Rift)" added. Run it
+again after installing or removing Meta games; it updates its own entries and leaves the rest alone.
 
 ## Per-game profiles
 
