@@ -496,12 +496,14 @@ int wmain(int argc, wchar_t *argv[]) {
 
 		if (metaCompat)
 		{
-			// Only while this game runs: SteamVR's "Meta Plugin Compatibility" set to Automatic.
+			// Only while this game runs: SteamVR's "Meta Plugin Compatibility" set to Always (2).
+			// Automatic (1) never engages here: one of its conditions is only met when SteamVR is the
+			// system's default OpenXR runtime, and this game reaches SteamVR through XR_RUNTIME_JSON.
 			vr::EVRSettingsError settingsError;
 			int current = vr::VRSettings()->GetInt32("openxr", "metaUnityPluginCompatibility", &settingsError);
-			if (settingsError == vr::VRSettingsError_None && current == 0)
+			if (settingsError == vr::VRSettingsError_None && current != 2)
 			{
-				vr::VRSettings()->SetInt32("openxr", "metaUnityPluginCompatibility", 1, &settingsError);
+				vr::VRSettings()->SetInt32("openxr", "metaUnityPluginCompatibility", 2, &settingsError);
 				if (settingsError == vr::VRSettingsError_None)
 				{
 					previousMetaCompat = current;
