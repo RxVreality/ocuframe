@@ -107,30 +107,22 @@ ovrResult ovrHmdStruct::InitSession(XrInstance instance)
 		graphicsBinding.device = pDevice.Get();
 		CHK_OVR(StartSession(&graphicsBinding));
 
+		bool running = false;
 		if (Runtime::Get().UseHack(Runtime::HACK_WAIT_FOR_SESSION_READY))
 		{
-			// Synchronously wait for the fake session to become ready.
-			XrEventDataBuffer event;
-			const XrEventDataSessionStateChanged& stateChanged =
-				reinterpret_cast<XrEventDataSessionStateChanged&>(event);
-			do
-			{
-				event = XR_TYPE(EVENT_DATA_BUFFER);
-				XrResult result = xrPollEvent(Instance, &event);
-				if (XR_FAILED(result))
-					break;
-				if (result == XR_EVENT_UNAVAILABLE)
-					std::this_thread::sleep_for(10ms);
-			} while (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED ||
-				stateChanged.state != XR_SESSION_STATE_READY);
-			assert(stateChanged.session == Session);
-
-			XrSessionBeginInfo beginInfo = XR_TYPE(SESSION_BEGIN_INFO);
-			beginInfo.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
-			CHK_XR(xrBeginSession(Session, &beginInfo));
+			CHK_OVR(WaitForReadyAndBegin());
+			running = true;
 		}
 
-		CHK_OVR(LocateViews(ViewPoses));
+		ovrResult located = LocateViews(ViewPoses);
+		if (OVR_FAILURE(located) && !running)
+		{
+			// Some runtimes (SteamVR 2.18 and later) only locate views once the session is running.
+			RevLog("Views can't be located before the session runs, waiting for it to become ready");
+			CHK_OVR(WaitForReadyAndBegin());
+			located = LocateViews(ViewPoses);
+		}
+		CHK_OVR(located);
 		for (int i = 0; i < ovrEye_Count; i++)
 		{
 			ViewFov[i].recommendedFov = ViewPoses[i].fov;
@@ -209,11 +201,45 @@ ovrResult ovrHmdStruct::StartSession(void* graphicsBinding)
 	return ovrSuccess;
 }
 
+ovrResult ovrHmdStruct::WaitForReadyAndBegin()
+{
+	// Synchronously wait for the session to become ready, then begin it.
+	const auto deadline = std::chrono::steady_clock::now() + 5s;
+	XrEventDataBuffer event;
+	const XrEventDataSessionStateChanged& stateChanged =
+		reinterpret_cast<XrEventDataSessionStateChanged&>(event);
+	do
+	{
+		if (std::chrono::steady_clock::now() > deadline)
+		{
+			RevLog("Timed out waiting for the session to become ready");
+			return ovrError_Timeout;
+		}
+
+		event = XR_TYPE(EVENT_DATA_BUFFER);
+		XrResult result = xrPollEvent(Instance, &event);
+		if (XR_FAILED(result))
+			return ResultToOvrResult(result);
+		if (result == XR_EVENT_UNAVAILABLE)
+			std::this_thread::sleep_for(10ms);
+	} while (event.type != XR_TYPE_EVENT_DATA_SESSION_STATE_CHANGED ||
+		stateChanged.state != XR_SESSION_STATE_READY);
+	assert(stateChanged.session == Session);
+
+	XrSessionBeginInfo beginInfo = XR_TYPE(SESSION_BEGIN_INFO);
+	beginInfo.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
+	CHK_XR(xrBeginSession(Session, &beginInfo));
+	return ovrSuccess;
+}
+
 ovrResult ovrHmdStruct::BeginSession()
 {
 	XrSessionBeginInfo beginInfo = XR_TYPE(SESSION_BEGIN_INFO);
 	beginInfo.primaryViewConfigurationType = XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO;
 	CHK_XR(xrBeginSession(Session, &beginInfo));
+
+	// Runtimes may only offer their refresh rates once the session runs, so ask again now.
+	ApplyRefreshRate();
 
 	// Start the first frame immediately in case the app uses SubmitFrame().
 	long long currentIndex = (*CurrentFrame).frameIndex;
@@ -288,8 +314,12 @@ ovrResult ovrHmdStruct::ApplyRefreshRate()
 			closest = rate;
 	}
 
+	std::string available;
+	for (float rate : rates)
+		available += std::to_string((int)(rate + 0.5f)) + " ";
+
 	CHK_XR(RequestDisplayRefreshRateFB(Session, closest));
-	RevLog("Refresh rate: requested %.1f Hz, set %.1f Hz (%u available)", RequestedRefreshRate, closest, count);
+	RevLog("Refresh rate: requested %.1f Hz, set %.1f Hz (available: %s)", RequestedRefreshRate, closest, available.c_str());
 	return ovrSuccess;
 }
 

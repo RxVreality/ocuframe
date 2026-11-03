@@ -86,6 +86,7 @@ struct ovrHmdStruct
 
 	ovrResult InitSession(XrInstance instance);
 	ovrResult StartSession(void* graphicsBinding);
+	ovrResult WaitForReadyAndBegin();
 	ovrResult BeginSession();
 	ovrResult EndSession();
 	ovrResult DestroySession();

@@ -56,23 +56,44 @@ function Get-MetaGames {
             $manifest = Get-Content $file.FullName -Raw | ConvertFrom-Json
             if ($manifest.packageType -ne 'APP' -or -not $manifest.launchFile -or $seen[$manifest.canonicalName]) { continue }
 
-            $exe = Join-Path $library ('Software\' + $manifest.canonicalName + '\' + ($manifest.launchFile -replace '/', '\'))
+            $gameDir = Join-Path $library ('Software\' + $manifest.canonicalName)
+            $launch = Get-LaunchFile $manifest
+            $exe = Join-Path $gameDir $launch.File
             if (-not (Test-Path $exe)) { continue }
             $seen[$manifest.canonicalName] = $true
 
             $gameProfile = $profiles.Games[$manifest.canonicalName]
             if ($gameProfile.hidden) { continue }
             $name = if ($gameProfile.name) { $gameProfile.name } else { Get-DisplayName $exe $manifest.canonicalName }
+            $parameters = if ($manifest.launchParameters -and $manifest.launchParameters -ne 'None') { $manifest.launchParameters } else { '' }
             [pscustomobject]@{
                 Id          = $manifest.canonicalName
                 Name        = $name
                 Exe         = $exe
-                Parameters  = $manifest.launchParameters
+                Parameters  = ($launch.Parameters, $parameters | Where-Object { $_ }) -join ' '
                 RefreshHz   = if ($gameProfile.refreshHz) { $gameProfile.refreshHz } else { $profiles.Defaults.refreshHz }
                 RenderScale = if ($gameProfile.renderScale) { $gameProfile.renderScale } else { $profiles.Defaults.renderScale }
             }
         }
     }
+}
+
+# Unreal games list a small launcher stub as their launch file. The stub starts the real game as a
+# child process, which the injector can't follow, so launch the real one the way the stub does:
+# <Project>\Binaries\Win64\<Project>-Win64-Shipping.exe with the project name as its first argument.
+function Get-LaunchFile($manifest) {
+    $file = $manifest.launchFile -replace '/', '\'
+    if ($file -match '\\Binaries\\Win64\\[^\\]+\.exe$') { return @{ File = $file; Parameters = '' } }
+
+    # Engine\Binaries holds engine tools such as the crash reporter, never the game.
+    $binaries = @($manifest.files.PSObject.Properties.Name |
+        Where-Object { $_ -match '^([^\\/]+)[\\/]Binaries[\\/]Win64[\\/][^\\/]+\.exe$' -and $_ -notmatch '^Engine[\\/]' })
+    $shipping = $binaries | Where-Object { $_ -match '-Shipping\.exe$' } | Select-Object -First 1
+    $real = if ($shipping) { $shipping } else { $binaries | Select-Object -First 1 }
+    if (-not $real) { return @{ File = $file; Parameters = '' } }
+
+    $project = ($real -split '[\\/]')[0]
+    @{ File = $real -replace '/', '\'; Parameters = $project }
 }
 
 # Meta's manifests have no display name, so use the executable's product name when it looks like one.

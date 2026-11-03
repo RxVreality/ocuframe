@@ -88,6 +88,7 @@ int main()
 
 	const char* profiles[] = {
 		"/interaction_profiles/valve/frame_controller",
+		"/interaction_profiles/valve/frame_controller_valve",
 		"/interaction_profiles/valve/index_controller",
 	};
 
