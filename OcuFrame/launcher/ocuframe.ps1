@@ -14,9 +14,10 @@ from profiles.json.
 .\ocuframe.ps1 launch vader
 .\ocuframe.ps1 steam-sync           # show what would change in the Steam library
 .\ocuframe.ps1 steam-sync -Apply    # write it (Steam must be closed)
+.\ocuframe.ps1 steamvr-sync         # list the games in SteamVR's own library
 #>
 param(
-    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync')][string]$Command = 'list',
+    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync', 'steamvr-sync')][string]$Command = 'list',
     [Parameter(Position = 1)][string]$Game,
     [switch]$Apply
 )
@@ -317,7 +318,9 @@ function New-Shortcut($game) {
         [VdfNode]::Int('IsHidden', 0),
         [VdfNode]::Int('AllowDesktopConfig', 1),
         [VdfNode]::Int('AllowOverlay', 1),
-        [VdfNode]::Int('OpenVR', 1),
+        # Not listed in SteamVR's library: steamvr-sync puts the games there through OcuFrame's own
+        # manifest, which SteamVR starts directly instead of through Steam's Remote Play.
+        [VdfNode]::Int('OpenVR', 0),
         [VdfNode]::Int('Devkit', 0),
         [VdfNode]::Str('DevkitGameID', ''),
         [VdfNode]::Int('DevkitOverrideAppID', 0),
@@ -423,7 +426,43 @@ function Sync-Steam {
     if (-not (Test-Path $Injector)) { Install-Binaries }
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     [IO.File]::WriteAllBytes($path, $root.Write())
-    Write-Host "Wrote $path. Start Steam to see the games in your library and in SteamVR."
+    Write-Host "Wrote $path. Start Steam to see the games in your Steam library (steamvr-sync lists them in SteamVR's)."
+}
+
+# --- SteamVR library -----------------------------------------------------------------------------
+
+# A game started from SteamVR's own library is launched by SteamVR, not Steam, so Steam doesn't open
+# a Remote Play session and a virtual gamepad for it first.
+function Sync-SteamVR {
+    $oculusBase = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -ErrorAction SilentlyContinue).Base
+    $assets = if ($oculusBase) { Join-Path $oculusBase 'CoreData\Software\StoreAssets' } else { $null }
+    if (-not (Test-Path $Injector)) { Install-Binaries }
+
+    $apps = @(foreach ($game in Get-MetaGames) {
+        $key = "ocuframe.$($game.Id)"
+        $app = [ordered]@{
+            app_key             = $key
+            launch_type         = 'binary'
+            binary_path_windows = $Injector
+            arguments           = "/appkey $key /wait /args `"$(Write-ArgsFile $game)`""
+            strings             = @{ en_us = @{ name = $game.Name; description = 'Meta PC game, started by OcuFrame' } }
+        }
+        # Meta's app keeps each game's store art locally; SteamVR shows image_path as the cover.
+        $cover = if ($assets) { Join-Path $assets "$($game.Id)_assets\cover_landscape_image_large.png" }
+        if ($cover -and (Test-Path $cover)) { $app.image_path = $cover }
+        $app
+    })
+
+    $manifest = Join-Path $Bin 'ocuframe.vrmanifest'
+    $json = [ordered]@{ applications = $apps } | ConvertTo-Json -Depth 6
+    [IO.File]::WriteAllText($manifest, $json, (New-Object Text.UTF8Encoding $false))
+    Write-Host "Wrote $($apps.Count) games to $manifest"
+
+    # Not Start-Process -Wait: reaching SteamVR can start it, and -Wait would wait for SteamVR to exit too.
+    $register = Start-Process $Injector -ArgumentList "/register `"$manifest`"" -PassThru
+    $register.WaitForExit()
+    Get-Content (Join-Path $env:LOCALAPPDATA 'Revive\ReviveInjector.txt') | Select-Object -Last 1 | Write-Host
+    if ($register.ExitCode -ne 0) { throw 'SteamVR did not accept the manifest.' }
 }
 
 switch ($Command) {
@@ -439,4 +478,5 @@ switch ($Command) {
     }
     'launch' { Start-Game (Find-Game $Game) }
     'steam-sync' { Sync-Steam }
+    'steamvr-sync' { Sync-SteamVR }
 }

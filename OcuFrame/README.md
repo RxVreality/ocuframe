@@ -57,14 +57,20 @@ Release, and installs the binaries to `..\bin`.
 ```
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 list
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 launch "red matter"
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steamvr-sync
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync -Apply
 ```
 
+`steamvr-sync` lists each installed Meta game in SteamVR's own library, with its Meta store cover,
+through `..\bin\ocuframe.vrmanifest`. This is the smoothest way to play: SteamVR starts the game
+itself, so there is no Remote Play session or virtual gamepad in between. Run it again after
+installing or removing Meta games.
+
 Each game's launch is written to `..\bin\games\<id>.args` (by `install`, `launch` and `steam-sync`).
-`steam-sync` adds each installed Meta game to Steam as a VR shortcut (it shows up in SteamVR's
-library too) that runs the injector with that file, so later changes to a game's settings only
-need `install`, not another Steam sync. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
+`steam-sync` adds each installed Meta game to Steam as a shortcut that runs the injector with that
+file, so later changes to a game's settings only need `install`, not another Steam sync. These
+shortcuts are left out of SteamVR's library, where `steamvr-sync` already lists the games. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
 backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte
 for byte, since that file also holds other apps' shortcuts. Its own entries are tagged `OcuFrame`.
 A name already used by another shortcut or an installed Steam game gets " (Rift)" added. Run it
@@ -104,7 +110,7 @@ Known limits:
   run at SteamVR's own refresh setting.
 - Steam starts any non-Steam shortcut launched from the Frame as a Remote Play game, so the Frame
   shows "Gamepad virtual controllers disconnected" and "Remote Play disconnected" when the game's VR
-  session takes over. Venture's shortcuts do the same.
+  session takes over. Venture's shortcuts do the same. Launching from SteamVR's library avoids it.
 
 ## Logs
 
