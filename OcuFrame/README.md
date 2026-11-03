@@ -70,6 +70,18 @@ shows:
 The refresh default is 90 Hz, the rate these games were made for. SteamVR's own supersampling
 setting still applies on top of the render scale.
 
+## Tested
+
+- Vader Immortal: Episode III (Unreal Engine 4, LibOVR 1.28) on the Steam Frame with SteamVR 2.18.4,
+  2026-11-02: picture, head tracking and controllers working, 120 Hz at 2656x2656 per eye.
+
+Known limits:
+
+- SteamVR's Frame controller profile has no thumb rest input, so the "thumb resting" gesture can't
+  come from that sensor; a resting thumb may read as thumbs-up in games that show hand poses.
+- SteamVR only offers a game its current refresh rate, so `refreshHz` has no effect there yet; games
+  run at SteamVR's own refresh setting.
+
 ## Logs
 
 - `%LOCALAPPDATA%\Revive\ReviveInjector.txt`: how the game was started.
