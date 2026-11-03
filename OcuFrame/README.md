@@ -10,7 +10,13 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
 - Games built on the old Oculus PC SDK (LibOVR) are translated to OpenXR by ReviveXR. The game draws
   straight into SteamVR's swapchain images, so frames aren't copied, and depth layers are passed on
   for SteamVR's reprojection.
-- Meta games that already use OpenXR ignore the hook and talk to SteamVR directly.
+- Unity games that already use Unity's OpenXR plugin (Beat Saber, Walkabout Mini Golf) start
+  without the translation layer ("native" mode) and talk to SteamVR directly.
+- Games built with Meta's Unity plugin (`OVRPlugin.dll`) switch that plugin, and its controller
+  input, off on any runtime not named Oculus. For those, SteamVR's "Meta Plugin Compatibility" is
+  set to Automatic while the game runs and put back when it exits.
+- Before a game starts, SteamVR is started if needed and the launch waits for the headset. The game
+  is then identified to SteamVR as its Steam shortcut, so SteamVR doesn't spend seconds guessing.
 - Meta's purchase check still goes through the Meta Horizon Link app, which must be installed and
   signed in (its `OVRService` running). No Meta headset is needed.
 
@@ -27,9 +33,11 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
 - Per-game refresh rate (`XR_FB_display_refresh_rate`) and render scale.
 - The game's own resolution setting (`pixelsPerDisplayPixel`) is honored, within the runtime's
   maximum texture size.
-- The injector takes `/runtime steamvr`, `/refresh <Hz>`, `/scale <x>` and `/wait` (stay running
-  until the game exits, so Steam tracks it), quotes game paths with spaces, passes the game's launch
-  parameters on, and has no console window.
+- The injector takes `/runtime steamvr`, `/refresh <Hz>`, `/scale <x>`, `/native` (no injection),
+  `/metacompat`, `/args <file>` and `/wait` (stay running until the game exits, so Steam tracks it),
+  quotes game paths with spaces, passes the game's launch parameters on, and has no console window.
+  With `/runtime steamvr` it disables Virtual Desktop's Meta plugin layer, which only belongs with
+  Virtual Desktop's runtime.
 - Unreal games are launched on their real `-Shipping.exe`; their launcher stub would start the game
   as a child process the injector can't follow.
 - Logs failed OpenXR calls, the runtime, headset, render size and bindings.
@@ -53,8 +61,10 @@ powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sy
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync -Apply
 ```
 
+Each game's launch is written to `..\bin\games\<id>.args` (by `install`, `launch` and `steam-sync`).
 `steam-sync` adds each installed Meta game to Steam as a VR shortcut (it shows up in SteamVR's
-library too). Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
+library too) that runs the injector with that file, so later changes to a game's settings only
+need `install`, not another Steam sync. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
 backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte
 for byte, since that file also holds other apps' shortcuts. Its own entries are tagged `OcuFrame`.
 A name already used by another shortcut or an installed Steam game gets " (Rift)" added. Run it
@@ -71,6 +81,8 @@ shows:
 | `refreshHz`   | Closest refresh rate the headset offers is used            |
 | `renderScale` | Multiplies the eye texture size (0.25 to 2.0)              |
 | `hidden`      | Leave the entry out of `list` and Steam                    |
+| `mode`        | `native` (no injection) or `revive`; detected if unset     |
+| `metaCompat`  | Use SteamVR's Meta plugin compatibility; detected if unset |
 
 The refresh default is 90 Hz, the rate these games were made for. SteamVR's own supersampling
 setting still applies on top of the render scale.
