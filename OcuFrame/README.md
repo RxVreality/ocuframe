@@ -91,6 +91,10 @@ setting still applies on top of the render scale.
 
 - Vader Immortal: Episode III (Unreal Engine 4, LibOVR 1.28) on the Steam Frame with SteamVR 2.18.4,
   2026-11-02: picture, head tracking and controllers working, 120 Hz at 2656x2656 per eye.
+- Beat Saber (Unity OpenXR with Meta's plugin, native mode), launched from the Frame's Steam library,
+  2026-11-02: controllers working once SteamVR's Meta Plugin Compatibility is set to Always for the
+  game. Automatic never engages for OcuFrame games: one of its conditions is only met when SteamVR is
+  the system's default OpenXR runtime.
 
 Known limits:
 
@@ -98,6 +102,9 @@ Known limits:
   come from that sensor; a resting thumb may read as thumbs-up in games that show hand poses.
 - SteamVR only offers a game its current refresh rate, so `refreshHz` has no effect there yet; games
   run at SteamVR's own refresh setting.
+- Steam starts any non-Steam shortcut launched from the Frame as a Remote Play game, so the Frame
+  shows "Gamepad virtual controllers disconnected" and "Remote Play disconnected" when the game's VR
+  session takes over. Venture's shortcuts do the same.
 
 ## Logs
 
