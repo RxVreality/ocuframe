@@ -66,10 +66,22 @@ function Get-MetaGames {
             if ($gameProfile.hidden) { continue }
             $name = if ($gameProfile.name) { $gameProfile.name } else { Get-DisplayName $exe $manifest.canonicalName }
             $parameters = if ($manifest.launchParameters -and $manifest.launchParameters -ne 'None') { $manifest.launchParameters } else { '' }
+
+            # Unity games whose VR runs through Unity's own OpenXR plugin already talk to SteamVR, so they
+            # start without the translation layer. Games built with Meta's Unity plugin (OVRPlugin.dll)
+            # need SteamVR's Meta plugin compatibility, or the plugin switches itself and its input off.
+            $files = @($manifest.files.PSObject.Properties.Name)
+            $unityOpenXR = [bool]($files -match '_Data[\\/]UnitySubsystems[\\/]UnityOpenXR[\\/]')
+            $oculusXR = [bool]($files -match '_Data[\\/]UnitySubsystems[\\/]OculusXRPlugin[\\/]')
+            $mode = if ($gameProfile.mode) { $gameProfile.mode } elseif ($unityOpenXR -and -not $oculusXR) { 'native' } else { 'revive' }
+            $metaCompat = if ($null -ne $gameProfile.metaCompat) { [bool]$gameProfile.metaCompat } else { [bool]($files -match '_Data[\\/]Plugins[\\/](x86_64[\\/])?OVRPlugin\.dll$') }
+
             [pscustomobject]@{
                 Id          = $manifest.canonicalName
                 Name        = $name
                 Exe         = $exe
+                Mode        = $mode
+                MetaCompat  = $metaCompat
                 Parameters  = ($launch.Parameters, $parameters | Where-Object { $_ }) -join ' '
                 RefreshHz   = if ($gameProfile.refreshHz) { $gameProfile.refreshHz } else { $profiles.Defaults.refreshHz }
                 RenderScale = if ($gameProfile.renderScale) { $gameProfile.renderScale } else { $profiles.Defaults.renderScale }
@@ -113,13 +125,23 @@ function Find-Game([string]$query) {
     $match[0]
 }
 
-function Get-InjectorArguments($game, [switch]$Wait) {
+function Get-InjectorArguments($game) {
     $culture = [Globalization.CultureInfo]::InvariantCulture
-    # /wait keeps the injector running until the game exits, so Steam tracks the game as running.
-    $waitFlag = if ($Wait) { '/wait ' } else { '' }
+    $modeFlag = if ($game.Mode -eq 'native') { '/native' } else { '/openxr' }
+    $compatFlag = if ($game.MetaCompat) { ' /metacompat' } else { '' }
     # The game's own launch parameters from its Meta manifest go after the executable, as Meta's app passes them.
-    ('/openxr /runtime steamvr {0}/refresh {1} /scale {2} "{3}" {4}' -f $waitFlag, $game.RefreshHz,
+    ('{0} /runtime steamvr{1} /refresh {2} /scale {3} "{4}" {5}' -f $modeFlag, $compatFlag, $game.RefreshHz,
         ([double]$game.RenderScale).ToString($culture), $game.Exe, $game.Parameters).TrimEnd()
+}
+
+# Each game's launch is described in bin\games\<id>.args, which the injector reads through /args.
+# Steam shortcuts only point at that file, so changing how a game starts never needs Steam closed.
+function Write-ArgsFile($game) {
+    $dir = Join-Path $Bin 'games'
+    New-Item -ItemType Directory -Force $dir | Out-Null
+    $path = Join-Path $dir "$($game.Id).args"
+    [IO.File]::WriteAllText($path, (Get-InjectorArguments $game), (New-Object Text.UTF8Encoding $false))
+    $path
 }
 
 function Install-Binaries {
@@ -139,12 +161,13 @@ function Start-Game($game) {
         Write-Warning "Meta's OVRService isn't running, so games that check your purchase will refuse to start."
     }
 
-    Write-Host "Starting $($game.Name) at $($game.RefreshHz) Hz, render scale $($game.RenderScale)"
-    # Wait for the injector only; Start-Process -Wait would also wait for the game it starts.
-    $injector = Start-Process $Injector -ArgumentList (Get-InjectorArguments $game) -PassThru
-    $injector.WaitForExit()
+    Write-Host "Starting $($game.Name) ($($game.Mode)) at $($game.RefreshHz) Hz, render scale $($game.RenderScale)"
+    $argsFile = Write-ArgsFile $game
+    # The injector can stay running for the whole game (it waits for the headset first, and restores
+    # SteamVR's Meta plugin compatibility setting afterwards), so only catch an early failure.
+    $injector = Start-Process $Injector -ArgumentList "/args `"$argsFile`"" -PassThru
     $log = Join-Path $env:LOCALAPPDATA 'Revive\ReviveInjector.txt'
-    if ($injector.ExitCode -ne 0) {
+    if ($injector.WaitForExit(3000) -and $injector.ExitCode -ne 0) {
         Get-Content $log -ErrorAction SilentlyContinue
         throw "The injector failed (exit code $($injector.ExitCode))."
     }
@@ -289,7 +312,8 @@ function New-Shortcut($game) {
         [VdfNode]::Str('StartDir', '"' + $Bin + '\"'),
         [VdfNode]::Str('icon', $game.Exe),
         [VdfNode]::Str('ShortcutPath', ''),
-        [VdfNode]::Str('LaunchOptions', (Get-InjectorArguments $game -Wait)),
+        # /wait keeps the injector running until the game exits, so Steam tracks the game as running.
+        [VdfNode]::Str('LaunchOptions', "/wait /args `"$(Write-ArgsFile $game)`""),
         [VdfNode]::Int('IsHidden', 0),
         [VdfNode]::Int('AllowDesktopConfig', 1),
         [VdfNode]::Int('AllowOverlay', 1),
@@ -404,9 +428,15 @@ function Sync-Steam {
 
 switch ($Command) {
     'list' {
-        Get-MetaGames | Sort-Object Name | Format-Table Name, Id, RefreshHz, RenderScale -AutoSize
+        Get-MetaGames | Sort-Object Name | Format-Table Name, Id, Mode, MetaCompat, RefreshHz, RenderScale -AutoSize
     }
-    'install' { Install-Binaries }
+    'install' {
+        Install-Binaries
+        # Not $game: at script level that is the [string] -Game parameter and would flatten each entry.
+        $installed = @(Get-MetaGames)
+        foreach ($entry in $installed) { $null = Write-ArgsFile $entry }
+        Write-Host "Wrote launch settings for $($installed.Count) games"
+    }
     'launch' { Start-Game (Find-Game $Game) }
     'steam-sync' { Sync-Steam }
 }

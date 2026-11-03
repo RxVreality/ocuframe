@@ -207,6 +207,99 @@ private:
 	std::vector<const char*> ptrs;
 };
 
+// Expand "/args <file>": the file holds more arguments written as on a command line (UTF-8), so a
+// shortcut can stay the same while the launcher rewrites what it starts.
+std::vector<std::wstring> ExpandArguments(int argc, wchar_t* argv[])
+{
+	std::vector<std::wstring> args;
+	for (int i = 0; i < argc; i++)
+	{
+		if (i == 0 || wcscmp(argv[i], L"/args") != 0 || i + 1 >= argc)
+		{
+			args.push_back(argv[i]);
+			continue;
+		}
+
+		FILE* file = _wfopen(argv[++i], L"rb");
+		if (!file)
+		{
+			LOG("Can't read argument file %ls\n", argv[i]);
+			continue;
+		}
+		std::string bytes;
+		char buffer[4096];
+		size_t read;
+		while ((read = fread(buffer, 1, sizeof(buffer), file)) > 0)
+			bytes.append(buffer, read);
+		fclose(file);
+		if (bytes.compare(0, 3, "\xEF\xBB\xBF") == 0)
+			bytes.erase(0, 3);
+		for (char& c : bytes)
+			if (c == '\r' || c == '\n') c = ' ';
+
+		// CommandLineToArgvW parses its first token as a program name, so give it a placeholder.
+		std::wstring line = L"x " + std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t>().from_bytes(bytes);
+		int count = 0;
+		LPWSTR* parsed = CommandLineToArgvW(line.c_str(), &count);
+		for (int j = 1; parsed && j < count; j++)
+			args.push_back(parsed[j]);
+		LocalFree(parsed);
+	}
+	return args;
+}
+
+// Connect to SteamVR as a background app, starting it if needed, and wait until the headset is
+// connected, so the game doesn't start against a runtime that refuses it. Returns false on timeout.
+bool ConnectToSteamVR(DWORD timeoutMs)
+{
+	ULONGLONG deadline = GetTickCount64() + timeoutMs;
+	bool started = false;
+	while (true)
+	{
+		vr::EVRInitError err = vr::VRInitError_None;
+		vr::VR_Init(&err, vr::VRApplication_Background);
+		if (err == vr::VRInitError_None)
+		{
+			if (vr::VRSystem()->IsTrackedDeviceConnected(vr::k_unTrackedDeviceIndex_Hmd))
+				return true;
+			vr::VR_Shutdown();
+		}
+		else if (err == vr::VRInitError_Init_NoServerForBackgroundApp && !started)
+		{
+			char runtime[MAX_PATH];
+			uint32_t required = 0;
+			if (vr::VR_GetRuntimePath(runtime, MAX_PATH, &required))
+			{
+				std::string startup = std::string(runtime) + "\\bin\\win64\\vrstartup.exe";
+				LOG("Starting SteamVR\n");
+				ShellExecuteA(NULL, "open", startup.c_str(), NULL, NULL, SW_SHOWMINNOACTIVE);
+			}
+			started = true;
+		}
+
+		if (GetTickCount64() > deadline)
+		{
+			LOG("No headset connected to SteamVR after %lu seconds (%s), starting the game anyway\n",
+				timeoutMs / 1000, vr::VR_GetVRInitErrorAsEnglishDescription(err));
+			return false;
+		}
+		Sleep(500);
+	}
+}
+
+// Steam tells a game it starts which app it is. For a non-Steam shortcut the app id is the top 32
+// bits of SteamGameId, and SteamVR knows the game as "steam.app.<id>".
+std::string GetSteamAppKey()
+{
+	char gameId[32];
+	if (!GetEnvironmentVariableA("SteamGameId", gameId, sizeof(gameId)))
+		return "";
+	unsigned long long id = _strtoui64(gameId, nullptr, 10);
+	if (id >> 32)
+		id >>= 32;
+	return id ? "steam.app." + std::to_string(id) : "";
+}
+
 int wmain(int argc, wchar_t *argv[]) {
 	if (argc < 2) {
 		printf("usage: ReviveInjector.exe <executable path>\n");
@@ -229,12 +322,22 @@ int wmain(int argc, wchar_t *argv[]) {
 
 	LOG("Launched injector with: %ls\n", GetCommandLine());
 
+	std::vector<std::wstring> expanded = ExpandArguments(argc, argv);
+	std::vector<wchar_t*> expandedPtrs;
+	for (std::wstring& arg : expanded)
+		expandedPtrs.push_back(&arg[0]);
+	argc = (int)expandedPtrs.size();
+	argv = expandedPtrs.data();
+
 	char moduleDir[MAX_PATH];
 	GetModuleFileNameA(NULL, moduleDir, MAX_PATH);
 	PathRemoveFileSpecA(moduleDir);
 
 	bool debug = false;
 	bool wait = false;
+	bool native = false;
+	bool metaCompat = false;
+	bool steamvr = false;
 	StringArray dlls;
 	std::string appKey;
 	wchar_t path[MAX_PATH] = { 0 };
@@ -278,14 +381,30 @@ int wmain(int argc, wchar_t *argv[]) {
 			// Stay running until the game exits, so a launcher like Steam sees the game as running.
 			wait = true;
 		}
+		else if (wcscmp(argv[i], L"/native") == 0)
+		{
+			// The game already speaks OpenXR: start it as is, without the translation layer.
+			native = true;
+		}
+		else if (wcscmp(argv[i], L"/metacompat") == 0)
+		{
+			// The game uses Meta's Unity plugin, which turns itself off on other runtimes.
+			metaCompat = true;
+		}
 		else if (wcscmp(argv[i], L"/runtime") == 0 && i + 1 < argc)
 		{
 			// Point only this game at the given OpenXR runtime; the system default is left alone.
 			std::wstring manifest;
+			steamvr = _wcsicmp(argv[i + 1], L"steamvr") == 0;
 			if (!GetRuntimeManifest(argv[++i], manifest))
 				return -1;
 			SetEnvironmentVariable(L"XR_RUNTIME_JSON", manifest.c_str());
 			LOG("Using OpenXR runtime: %ls\n", manifest.c_str());
+
+			// Virtual Desktop registers a layer for every OpenXR app that adapts Meta's plugin to its
+			// own runtime. It has no business in a game running on another runtime.
+			if (!wcsstr(manifest.c_str(), L"Virtual Desktop"))
+				SetEnvironmentVariable(L"DISABLE_XR_APILAYER_VIRTUALDESKTOP_OCULUS_COMPATIBILITY", L"1");
 		}
 		else if (wcscmp(argv[i], L"/refresh") == 0 && i + 1 < argc)
 		{
@@ -317,7 +436,7 @@ int wmain(int argc, wchar_t *argv[]) {
 		return -1;
 	}
 
-	if (dlls.empty())
+	if (dlls.empty() && !native)
 	{
 		if (vr::VR_IsRuntimeInstalled())
 		{
@@ -345,15 +464,52 @@ int wmain(int argc, wchar_t *argv[]) {
 	size_t separator = workingDir.find_last_of(L"\\/");
 	workingDir = separator != std::wstring::npos ? workingDir.substr(0, separator) : L"";
 
+	// With SteamVR, make sure it runs and the headset is connected before the game starts looking
+	// for it, then start the game paused so SteamVR can be told which app it is before it connects.
+	// Without that, SteamVR waits about two seconds per OpenXR instance to find out.
+	bool connected = steamvr && ConnectToSteamVR(90000);
+	if (appKey.empty())
+		appKey = GetSteamAppKey();
+
 	std::vector<wchar_t> commandBuffer(commandLine.begin(), commandLine.end());
 	commandBuffer.push_back(L'\0');
-	if (!DetourCreateProcessWithDlls(executable.c_str(), commandBuffer.data(), NULL, NULL, FALSE,
-		debug ? CREATE_SUSPENDED | DEBUG_ONLY_THIS_PROCESS : 0,
-		NULL, workingDir.empty() ? NULL : workingDir.c_str(), &si, &pi,
-		(DWORD)dlls.size(), dlls.c_str(), NULL))
+	DWORD flags = CREATE_SUSPENDED | (debug ? DEBUG_ONLY_THIS_PROCESS : 0);
+	BOOL created = native ?
+		CreateProcess(executable.c_str(), commandBuffer.data(), NULL, NULL, FALSE, flags,
+			NULL, workingDir.empty() ? NULL : workingDir.c_str(), &si, &pi) :
+		DetourCreateProcessWithDlls(executable.c_str(), commandBuffer.data(), NULL, NULL, FALSE, flags,
+			NULL, workingDir.empty() ? NULL : workingDir.c_str(), &si, &pi,
+			(DWORD)dlls.size(), dlls.c_str(), NULL);
+	if (!created)
 	{
 		LOG("Failed to create process\n");
+		if (connected)
+			vr::VR_Shutdown();
 		return -1;
+	}
+
+	int previousMetaCompat = -1;
+	if (connected)
+	{
+		if (!appKey.empty() && vr::VRApplications()->IdentifyApplication(pi.dwProcessId, appKey.c_str()) == vr::VRApplicationError_None)
+			LOG("Identified application as: %s\n", appKey.c_str());
+
+		if (metaCompat)
+		{
+			// Only while this game runs: SteamVR's "Meta Plugin Compatibility" set to Automatic.
+			vr::EVRSettingsError settingsError;
+			int current = vr::VRSettings()->GetInt32("openxr", "metaUnityPluginCompatibility", &settingsError);
+			if (settingsError == vr::VRSettingsError_None && current == 0)
+			{
+				vr::VRSettings()->SetInt32("openxr", "metaUnityPluginCompatibility", 1, &settingsError);
+				if (settingsError == vr::VRSettingsError_None)
+				{
+					previousMetaCompat = current;
+					LOG("Turned on SteamVR's Meta plugin compatibility for this game\n");
+				}
+			}
+		}
+		vr::VR_Shutdown();
 	}
 
 	if (debug)
@@ -363,17 +519,18 @@ int wmain(int argc, wchar_t *argv[]) {
 			LOG("Failed to stop debugging\n");
 			return -1;
 		}
-
-		if (ResumeThread(pi.hThread) == -1)
-		{
-			LOG("Failed to resume process\n");
-			return -1;
-		}
 	}
 
-	LOG("Succesfully injected!\n");
+	if (ResumeThread(pi.hThread) == -1)
+	{
+		LOG("Failed to resume process\n");
+		return -1;
+	}
 
-	if (!appKey.empty())
+	LOG(native ? "Started without injection\n" : "Succesfully injected!\n");
+
+	// Revive's own launches identify the game after it starts; without SteamVR prepared above, do it here.
+	if (!connected && !appKey.empty())
 	{
 		vr::EVRInitError err;
 		vr::VR_Init(&err, vr::VRApplication_Utility);
@@ -386,11 +543,28 @@ int wmain(int argc, wchar_t *argv[]) {
 	}
 
 	DWORD exitCode = 0;
-	if (wait)
+	if (wait || previousMetaCompat >= 0)
 	{
 		WaitForSingleObject(pi.hProcess, INFINITE);
 		GetExitCodeProcess(pi.hProcess, &exitCode);
 		LOG("Game exited with code %lu\n", exitCode);
+	}
+
+	if (previousMetaCompat >= 0)
+	{
+		// Put the user's setting back. If SteamVR has already closed, the change stays until next time.
+		vr::EVRInitError err;
+		vr::VR_Init(&err, vr::VRApplication_Background);
+		if (err == vr::VRInitError_None)
+		{
+			vr::VRSettings()->SetInt32("openxr", "metaUnityPluginCompatibility", previousMetaCompat);
+			vr::VR_Shutdown();
+			LOG("Restored SteamVR's Meta plugin compatibility setting\n");
+		}
+		else
+		{
+			LOG("SteamVR closed before the Meta plugin compatibility setting could be restored\n");
+		}
 	}
 	CloseHandle(pi.hThread);
 	CloseHandle(pi.hProcess);
