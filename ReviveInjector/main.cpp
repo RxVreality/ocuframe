@@ -329,25 +329,6 @@ int wmain(int argc, wchar_t *argv[]) {
 	argc = (int)expandedPtrs.size();
 	argv = expandedPtrs.data();
 
-	if (argc == 3 && wcscmp(argv[1], L"/register") == 0)
-	{
-		// Register a SteamVR application manifest so its games show up in SteamVR's own library and
-		// SteamVR starts them itself. Removing it first makes SteamVR read an updated file again.
-		std::string manifest = std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t>().to_bytes(argv[2]);
-		vr::EVRInitError err;
-		vr::VR_Init(&err, vr::VRApplication_Utility);
-		if (err != vr::VRInitError_None)
-		{
-			LOG("Can't reach SteamVR to register %s: %s\n", manifest.c_str(), vr::VR_GetVRInitErrorAsEnglishDescription(err));
-			return -1;
-		}
-		vr::VRApplications()->RemoveApplicationManifest(manifest.c_str());
-		vr::EVRApplicationError error = vr::VRApplications()->AddApplicationManifest(manifest.c_str(), false);
-		LOG("Registered %s with SteamVR: %s\n", manifest.c_str(), vr::VRApplications()->GetApplicationsErrorNameFromEnum(error));
-		vr::VR_Shutdown();
-		return error == vr::VRApplicationError_None ? 0 : -1;
-	}
-
 	char moduleDir[MAX_PATH];
 	GetModuleFileNameA(NULL, moduleDir, MAX_PATH);
 	PathRemoveFileSpecA(moduleDir);
@@ -374,11 +355,6 @@ int wmain(int argc, wchar_t *argv[]) {
 		else if (wcscmp(argv[i], L"/app") == 0)
 		{
 			appKey = "revive.app." + std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t>().to_bytes(argv[++i]);
-		}
-		else if (wcscmp(argv[i], L"/appkey") == 0 && i + 1 < argc)
-		{
-			// The SteamVR app key to identify the game as, for launches from SteamVR's own library.
-			appKey = std::wstring_convert<std::codecvt_utf8<wchar_t>, wchar_t>().to_bytes(argv[++i]);
 		}
 		else if (wcscmp(argv[i], L"/base") == 0)
 		{
@@ -515,8 +491,19 @@ int wmain(int argc, wchar_t *argv[]) {
 	int previousMetaCompat = -1;
 	if (connected)
 	{
-		if (!appKey.empty() && vr::VRApplications()->IdentifyApplication(pi.dwProcessId, appKey.c_str()) == vr::VRApplicationError_None)
-			LOG("Identified application as: %s\n", appKey.c_str());
+		if (!appKey.empty())
+		{
+			// This fails if SteamVR doesn't list the app, which for a Steam shortcut needs its OpenVR flag.
+			vr::EVRApplicationError error = vr::VRApplications()->IdentifyApplication(pi.dwProcessId, appKey.c_str());
+			if (error == vr::VRApplicationError_None)
+			{
+				LOG("Identified application as: %s\n", appKey.c_str());
+			}
+			else
+			{
+				LOG("Could not identify application as %s: %s\n", appKey.c_str(), vr::VRApplications()->GetApplicationsErrorNameFromEnum(error));
+			}
+		}
 
 		if (metaCompat)
 		{

@@ -57,20 +57,20 @@ Release, and installs the binaries to `..\bin`.
 ```
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 list
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 launch "red matter"
-powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steamvr-sync
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync -Apply
 ```
 
-`steamvr-sync` lists each installed Meta game in SteamVR's own library, with its Meta store cover,
-through `..\bin\ocuframe.vrmanifest`. This is the smoothest way to play: SteamVR starts the game
-itself, so there is no Remote Play session or virtual gamepad in between. Run it again after
-installing or removing Meta games.
+After installing or removing Meta games, use the **Update OcuFrame Games** icon on the desktop
+(`Update Games.vbs`). It has no console: popups say what it finds and ask before restarting Steam,
+and details go to `..\bin\update-log.txt`.
 
 Each game's launch is written to `..\bin\games\<id>.args` (by `install`, `launch` and `steam-sync`).
-`steam-sync` adds each installed Meta game to Steam as a shortcut that runs the injector with that
-file, so later changes to a game's settings only need `install`, not another Steam sync. These
-shortcuts are left out of SteamVR's library, where `steamvr-sync` already lists the games. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
+`steam-sync` adds each installed Meta game to Steam as a VR shortcut that runs the injector with that
+file, so later changes to a game's settings only need `install`, not another Steam sync. Each one
+gets Meta's store art as its Steam covers (files you've set yourself are kept). The shortcuts must
+keep their VR flag: SteamVR only knows a shortcut's app key with it, and without that key every
+launch stalls about 2 seconds per OpenXR instance while SteamVR looks it up. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
 backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte
 for byte, since that file also holds other apps' shortcuts. Its own entries are tagged `OcuFrame`.
 A name already used by another shortcut or an installed Steam game gets " (Rift)" added. Run it
@@ -101,6 +101,10 @@ setting still applies on top of the render scale.
   2026-11-02: controllers working once SteamVR's Meta Plugin Compatibility is set to Always for the
   game. Automatic never engages for OcuFrame games: one of its conditions is only met when SteamVR is
   the system's default OpenXR runtime.
+- BONELAB (Unity OpenXR, no Meta plugin), launched from the Frame's Steam library, 2026-11-02: ran for
+  six minutes on SteamVR directly; ReviveXR was never called, so it now uses native mode.
+- Not yet tested in the headset: Lone Echo and Stormland (LibOVR, Direct3D 11) and Lone Echo II
+  (LibOVR, Direct3D 12).
 
 Known limits:
 
@@ -108,9 +112,12 @@ Known limits:
   come from that sensor; a resting thumb may read as thumbs-up in games that show hand poses.
 - SteamVR only offers a game its current refresh rate, so `refreshHz` has no effect there yet; games
   run at SteamVR's own refresh setting.
-- Steam starts any non-Steam shortcut launched from the Frame as a Remote Play game, so the Frame
-  shows "Gamepad virtual controllers disconnected" and "Remote Play disconnected" when the game's VR
-  session takes over. Venture's shortcuts do the same. Launching from SteamVR's library avoids it.
+- Steam can start a non-Steam shortcut as a Remote Play game, so the Frame shows "Gamepad virtual
+  controllers disconnected" and "Remote Play disconnected" when the game's VR session takes over.
+  Venture's shortcuts do the same. One logged launch had no Remote Play session, but which route it
+  came from isn't confirmed.
+- SteamVR's own app list isn't a way around that on the Frame. Its dashboard uses Steam's library, and
+  the list ("Old Library") only shows behind a developer toggle.
 
 ## Logs
 

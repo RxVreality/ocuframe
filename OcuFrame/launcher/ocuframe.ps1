@@ -14,10 +14,10 @@ from profiles.json.
 .\ocuframe.ps1 launch vader
 .\ocuframe.ps1 steam-sync           # show what would change in the Steam library
 .\ocuframe.ps1 steam-sync -Apply    # write it (Steam must be closed)
-.\ocuframe.ps1 steamvr-sync         # list the games in SteamVR's own library
+.\ocuframe.ps1 update               # what the "Update OcuFrame Games" icon runs: no console, restarts Steam if needed
 #>
 param(
-    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync', 'steamvr-sync')][string]$Command = 'list',
+    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync', 'update')][string]$Command = 'list',
     [Parameter(Position = 1)][string]$Game,
     [switch]$Apply
 )
@@ -318,9 +318,9 @@ function New-Shortcut($game) {
         [VdfNode]::Int('IsHidden', 0),
         [VdfNode]::Int('AllowDesktopConfig', 1),
         [VdfNode]::Int('AllowOverlay', 1),
-        # Not listed in SteamVR's library: steamvr-sync puts the games there through OcuFrame's own
-        # manifest, which SteamVR starts directly instead of through Steam's Remote Play.
-        [VdfNode]::Int('OpenVR', 0),
+        # Marks it a VR game. SteamVR only knows the shortcut's app key with this set, and the injector
+        # needs that key to identify the game before it connects, or SteamVR stalls every launch.
+        [VdfNode]::Int('OpenVR', 1),
         [VdfNode]::Int('Devkit', 0),
         [VdfNode]::Str('DevkitGameID', ''),
         [VdfNode]::Int('DevkitOverrideAppID', 0),
@@ -356,7 +356,59 @@ function Test-OurShortcut($entry) {
     $tags -and ($tags.Children | Where-Object { $_.Value -eq $Tag })
 }
 
-function Sync-Steam {
+# Meta's app keeps each game's store art locally. Steam shows a shortcut's art from files named after
+# its app id in config\grid. Files already there are kept, so art you set yourself stays.
+function Write-SteamArt($game, [int]$appId, [string]$gridDir) {
+    $oculusBase = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -ErrorAction SilentlyContinue).Base
+    if (-not $oculusBase) { return }
+    $assets = Join-Path $oculusBase "CoreData\Software\StoreAssets\$($game.Id)_assets"
+    if (-not (Test-Path $assets)) { return }
+
+    New-Item -ItemType Directory -Force $gridDir | Out-Null
+    $id = [BitConverter]::ToUInt32([BitConverter]::GetBytes($appId), 0)
+    $copies = @{ 'cover_landscape_image.jpg' = "$id.jpg"; 'cover_landscape_image_large.png' = "${id}_hero.png"; 'logo_transparent_image.png' = "${id}_logo.png" }
+    foreach ($source in $copies.Keys) {
+        $from = Join-Path $assets $source
+        $to = Join-Path $gridDir $copies[$source]
+        if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to }
+    }
+
+    # Steam's tall library cover is 2:3 and Meta's is square. Cropping it would cut the title off, so
+    # show the whole cover in the middle over a dark, blurred copy of itself.
+    $tall = Join-Path $gridDir "${id}p.jpg"
+    $square = Join-Path $assets 'cover_square_image.jpg'
+    if ((Test-Path $square) -and -not (Test-Path $tall)) {
+        Add-Type -AssemblyName System.Drawing
+        $image = [Drawing.Image]::FromFile($square)
+        $bitmap = New-Object Drawing.Bitmap 600, 900
+        $graphics = [Drawing.Graphics]::FromImage($bitmap)
+        # Shrinking to a few pixels and stretching back up is a cheap blur.
+        $tiny = New-Object Drawing.Bitmap 20, 30
+        $tinyGraphics = [Drawing.Graphics]::FromImage($tiny)
+        $shade = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(120, 0, 0, 0))
+        try {
+            $width = [int]($image.Height * 2 / 3)
+            $crop = New-Object Drawing.Rectangle ([int](($image.Width - $width) / 2)), 0, $width, $image.Height
+            $tinyGraphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 0, 20, 30), $crop, 'Pixel')
+            $graphics.InterpolationMode = 'HighQualityBicubic'
+            $graphics.DrawImage($tiny, (New-Object Drawing.Rectangle -30, -45, 660, 990))
+            $graphics.FillRectangle($shade, 0, 0, 600, 900)
+            $graphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 150, 600, 600))
+            $bitmap.Save($tall, [Drawing.Imaging.ImageFormat]::Jpeg)
+        } finally {
+            $shade.Dispose()
+            $tinyGraphics.Dispose()
+            $tiny.Dispose()
+            $graphics.Dispose()
+            $bitmap.Dispose()
+            $image.Dispose()
+        }
+    }
+}
+
+# Compares the installed Meta games with Steam's shortcuts and returns how many entries differ. Only
+# writes to Steam with $WriteChanges, which needs Steam closed.
+function Sync-Steam([bool]$WriteChanges) {
     $path = Get-SteamShortcutsPath
     $original = if (Test-Path $path) { [IO.File]::ReadAllBytes($path) } else { $null }
 
@@ -390,6 +442,8 @@ function Sync-Steam {
     foreach ($entry in $kept) { [void]$taken.Add($entry.Child('AppName').Value) }
     foreach ($name in Get-SteamAppNames) { [void]$taken.Add($name) }
 
+    $changes = 0
+    $art = @()
     $games = @(Get-MetaGames)
     foreach ($game in $games) {
         if ($taken.Contains($game.Name)) { $game.Name = "$($game.Name) (Rift)" }
@@ -397,23 +451,32 @@ function Sync-Steam {
         $old = $existing[$game.Name]
         if ($old) {
             # Keep what Steam tracks itself, such as when the game was last played.
-            $new.Child('LastPlayTime').Value = $old.Child('LastPlayTime').Value
-            $state = if ($old.Child('LaunchOptions').Value -eq $new.Child('LaunchOptions').Value -and $old.Child('Exe').Value -eq $new.Child('Exe').Value) { 'unchanged' } else { 'update' }
+            $lastPlayed = $old.Child('LastPlayTime')
+            if ($lastPlayed) { $new.Child('LastPlayTime').Value = $lastPlayed.Value }
+            $state = 'unchanged'
+            foreach ($field in 'LaunchOptions', 'Exe', 'OpenVR') {
+                if ($old.Child($field).Value -ne $new.Child($field).Value) { $state = 'update' }
+            }
         } else { $state = 'add' }
+        if ($state -ne 'unchanged') { $changes++ }
         Write-Host ('  {0,-9} {1}' -f $state, $game.Name)
         $kept.Add($new)
+        $art += , @($game, $new.Child('appid').Value)
     }
     foreach ($name in $existing.Keys) {
-        if (-not ($games | Where-Object Name -eq $name)) { Write-Host ('  {0,-9} {1} (no longer installed)' -f 'remove', $name) }
+        if (-not ($games | Where-Object Name -eq $name)) {
+            $changes++
+            Write-Host ('  {0,-9} {1} (no longer installed)' -f 'remove', $name)
+        }
     }
 
     # Steam wants consecutive "0", "1", ... keys.
     for ($i = 0; $i -lt $kept.Count; $i++) { $kept[$i].Name = [string]$i }
     $shortcuts.Children = $kept
 
-    if (-not $Apply) {
-        Write-Host "`nNothing written. Run again with -Apply while Steam is closed to update the Steam library."
-        return
+    if (-not $WriteChanges) {
+        Write-Host "`n$changes change(s). Nothing written to Steam."
+        return $changes
     }
     if (Get-Process steam -ErrorAction SilentlyContinue) {
         throw 'Close Steam first: it rewrites shortcuts.vdf on exit and would undo the change.'
@@ -426,43 +489,49 @@ function Sync-Steam {
     if (-not (Test-Path $Injector)) { Install-Binaries }
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     [IO.File]::WriteAllBytes($path, $root.Write())
-    Write-Host "Wrote $path. Start Steam to see the games in your Steam library (steamvr-sync lists them in SteamVR's)."
+    foreach ($item in $art) { Write-SteamArt $item[0] $item[1] (Join-Path (Split-Path $path) 'grid') }
+    Write-Host "Wrote $path. Start Steam to see the games in your Steam library."
+    return $changes
 }
 
-# --- SteamVR library -----------------------------------------------------------------------------
+# --- One-click update ----------------------------------------------------------------------------
 
-# A game started from SteamVR's own library is launched by SteamVR, not Steam, so Steam doesn't open
-# a Remote Play session and a virtual gamepad for it first.
-function Sync-SteamVR {
-    $oculusBase = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -ErrorAction SilentlyContinue).Base
-    $assets = if ($oculusBase) { Join-Path $oculusBase 'CoreData\Software\StoreAssets' } else { $null }
-    if (-not (Test-Path $Injector)) { Install-Binaries }
-
-    $apps = @(foreach ($game in Get-MetaGames) {
-        $key = "ocuframe.$($game.Id)"
-        $app = [ordered]@{
-            app_key             = $key
-            launch_type         = 'binary'
-            binary_path_windows = $Injector
-            arguments           = "/appkey $key /wait /args `"$(Write-ArgsFile $game)`""
-            strings             = @{ en_us = @{ name = $game.Name; description = 'Meta PC game, started by OcuFrame' } }
+# What the "Update OcuFrame Games" icon runs. It has no console, so popups say what happens and the
+# details go to bin\update-log.txt.
+function Update-Games {
+    $shell = New-Object -ComObject WScript.Shell
+    $title = 'OcuFrame'
+    try {
+        if (-not (Test-Path $Injector)) { Install-Binaries }
+        $changes = Sync-Steam $false
+        if ($changes -eq 0) {
+            $null = $shell.Popup('Your Meta games are already up to date in Steam.', 8, $title, 64)
+            return
         }
-        # Meta's app keeps each game's store art locally; SteamVR shows image_path as the cover.
-        $cover = if ($assets) { Join-Path $assets "$($game.Id)_assets\cover_landscape_image_large.png" }
-        if ($cover -and (Test-Path $cover)) { $app.image_path = $cover }
-        $app
-    })
 
-    $manifest = Join-Path $Bin 'ocuframe.vrmanifest'
-    $json = [ordered]@{ applications = $apps } | ConvertTo-Json -Depth 6
-    [IO.File]::WriteAllText($manifest, $json, (New-Object Text.UTF8Encoding $false))
-    Write-Host "Wrote $($apps.Count) games to $manifest"
+        if (Get-Process vrserver, vrcompositor, ReviveInjector -ErrorAction SilentlyContinue) {
+            $null = $shell.Popup("Found $changes change(s) to make in Steam, but SteamVR or a game is running.`n`nClose them, then click this icon again.", 0, $title, 48)
+            return
+        }
 
-    # Not Start-Process -Wait: reaching SteamVR can start it, and -Wait would wait for SteamVR to exit too.
-    $register = Start-Process $Injector -ArgumentList "/register `"$manifest`"" -PassThru
-    $register.WaitForExit()
-    Get-Content (Join-Path $env:LOCALAPPDATA 'Revive\ReviveInjector.txt') | Select-Object -Last 1 | Write-Host
-    if ($register.ExitCode -ne 0) { throw 'SteamVR did not accept the manifest.' }
+        $steamExe = (Get-ItemProperty 'HKCU:\Software\Valve\Steam').SteamExe -replace '/', '\'
+        $steamWasOpen = [bool](Get-Process steam -ErrorAction SilentlyContinue)
+        if ($steamWasOpen) {
+            $answer = $shell.Popup("Found $changes change(s) to make in Steam.`n`nSteam has to restart for a moment to save them. Restart it now?", 0, $title, 33)
+            if ($answer -ne 1) { return }
+            & $steamExe -shutdown
+            $deadline = (Get-Date).AddSeconds(90)
+            while ((Get-Process steam -ErrorAction SilentlyContinue) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 500 }
+            if (Get-Process steam -ErrorAction SilentlyContinue) { throw 'Steam did not close within 90 seconds, so nothing was changed.' }
+        }
+
+        $null = Sync-Steam $true
+        if ($steamWasOpen) { Start-Process $steamExe }
+        $null = $shell.Popup('Done. Your Meta games are up to date in your Steam library.', 8, $title, 64)
+    } catch {
+        Write-Host "Failed: $_"
+        $null = $shell.Popup("Something went wrong:`n`n$_`n`nDetails are in bin\update-log.txt.", 0, $title, 16)
+    }
 }
 
 switch ($Command) {
@@ -477,6 +546,10 @@ switch ($Command) {
         Write-Host "Wrote launch settings for $($installed.Count) games"
     }
     'launch' { Start-Game (Find-Game $Game) }
-    'steam-sync' { Sync-Steam }
-    'steamvr-sync' { Sync-SteamVR }
+    'steam-sync' { $null = Sync-Steam ([bool]$Apply) }
+    'update' {
+        Start-Transcript -Path (Join-Path $Bin 'update-log.txt') | Out-Null
+        Update-Games
+        Stop-Transcript | Out-Null
+    }
 }
