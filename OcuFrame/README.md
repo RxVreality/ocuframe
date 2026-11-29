@@ -14,7 +14,7 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
   without the translation layer ("native" mode) and talk to SteamVR directly.
 - Games built with Meta's Unity plugin (`OVRPlugin.dll`) switch that plugin, and its controller
   input, off on any runtime not named Oculus. For those, SteamVR's "Meta Plugin Compatibility" is
-  set to Automatic while the game runs and put back when it exits.
+  set to Always while the game runs and put back when it exits.
 - Before a game starts, SteamVR is started if needed and the launch waits for the headset. The game
   is then identified to SteamVR as its Steam shortcut, so SteamVR doesn't spend seconds guessing.
 - Meta's purchase check still goes through the Meta Horizon Link app, which must be installed and
@@ -28,8 +28,8 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
 - Steam Frame controllers are bound through their own profile
   (`/interaction_profiles/valve/frame_controller`) next to the Index profile, following SteamVR's
   Touch-to-Frame layout: left X is d-pad down, left Y the other d-pad directions, the menu button is
-  View, and the thumb rest is the Frame's real sensor (gesture detection in games like Lone Echo
-  depends on it). Any path SteamVR rejects is dropped and logged instead of losing all input.
+  View, and the thumb rest is bound to the Frame's own sensor, though SteamVR doesn't expose it yet
+  (see Known limits). Any path SteamVR rejects is dropped and logged instead of losing all input.
 - Per-game refresh rate (`XR_FB_display_refresh_rate`) and render scale.
 - The game's own resolution setting (`pixelsPerDisplayPixel`) is honored, within the runtime's
   maximum texture size.
@@ -103,8 +103,9 @@ setting still applies on top of the render scale.
   the system's default OpenXR runtime.
 - BONELAB (Unity OpenXR, no Meta plugin), launched from the Frame's Steam library, 2026-11-02: ran for
   six minutes on SteamVR directly; ReviveXR was never called, so it now uses native mode.
-- Not yet tested in the headset: Lone Echo and Stormland (LibOVR, Direct3D 11) and Lone Echo II
-  (LibOVR, Direct3D 12).
+- Lone Echo (LibOVR, Direct3D 11) plays on the Frame.
+- Not yet tested in the headset: Stormland (LibOVR, Direct3D 11) and Lone Echo II (LibOVR,
+  Direct3D 12).
 
 Known limits:
 
