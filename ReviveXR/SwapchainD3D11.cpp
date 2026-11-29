@@ -88,8 +88,12 @@ ovrResult ovrTextureSwapChainD3D11::CreateStandIn(ID3D11Device* device, const ov
 ovrResult ovrTextureSwapChainD3D11::Create(ovrSession session, ID3D11Device* device, const ovrTextureSwapChainDesc* desc, ovrTextureSwapChain* out_TextureSwapChain)
 {
 	// Do some format compatibility conversions before creating the swapchain
-	DXGI_FORMAT format = NegotiateFormat(session, TextureFormatToDXGIFormat(desc->Format));
+	DXGI_FORMAT requested = TextureFormatToDXGIFormat(desc->Format);
+	DXGI_FORMAT format = NegotiateFormat(session, requested);
 	assert(session->SupportsFormat(format));
+	RevLog("Swapchain %s %ux%u, array %d, %d mips, %d samples, format %d -> %d, bind 0x%x, misc 0x%x%s",
+		desc->Type == ovrTexture_Cube ? "cube" : "2D", desc->Width, desc->Height, desc->ArraySize, desc->MipLevels,
+		desc->SampleCount, (int)requested, (int)format, desc->BindFlags, desc->MiscFlags, desc->StaticImage ? ", static" : "");
 
 	if (desc->Type == ovrTexture_Cube && !Runtime::Get().CompositionCube)
 		return CreateStandIn(device, desc, format, out_TextureSwapChain);
@@ -99,8 +103,11 @@ ovrResult ovrTextureSwapChainD3D11::Create(ovrSession session, ID3D11Device* dev
 	CHK_OVR(chain->EnumerateImages<XrSwapchainImageD3D11KHR>(XR_TYPE_SWAPCHAIN_IMAGE_D3D11_KHR));
 
 	// If the app doesn't expect a typeless texture we need to attach the fully qualified format to each texture.
+	// A typeless texture whose format was swapped for one the runtime offers (R11G11B10F to RGBA16F) needs
+	// it too: the app's views name the format it asked for, which the swapped texture can't take, so the
+	// view hooks put the swapped format in their place.
 	// Depth formats are always considered typeless in the Oculus SDK, so no need to hook those.
-	if (!(desc->MiscFlags & ovrTextureMisc_DX_Typeless) && !IsDepthFormat(desc->Format))
+	if ((!(desc->MiscFlags & ovrTextureMisc_DX_Typeless) || format != requested) && !IsDepthFormat(desc->Format))
 	{
 		// Create the SRVs and RTVs with the real format that the application expects
 		CD3D11_SHADER_RESOURCE_VIEW_DESC srv(DescToViewDimension(&chain->Desc), format);

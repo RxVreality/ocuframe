@@ -195,6 +195,10 @@ ovrResult ovrHmdStruct::StartSession(void* graphicsBinding)
 	SupportedFormats.resize(formatCount);
 	CHK_XR(xrEnumerateSwapchainFormats(Session, (uint32_t)SupportedFormats.size(), &formatCount, SupportedFormats.data()));
 	assert(formatCount == SupportedFormats.size());
+	std::string formats;
+	for (int64_t format : SupportedFormats)
+		formats += " " + std::to_string(format);
+	RevLog("Swapchain formats the runtime offers:%s", formats.c_str());
 
 	Running.second.notify_all();
 

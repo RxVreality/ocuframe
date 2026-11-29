@@ -5,6 +5,7 @@
 #include "SwapchainD3D11.h"
 #include "SwapchainD3D12.h"
 #include "XR_Math.h"
+#include "Log.h"
 
 #include <detours/detours.h>
 #include <wrl/client.h>
@@ -34,6 +35,11 @@ typedef HRESULT(WINAPI* _CreateShaderResourceView)(
 	ID3D11Resource                        *pResource,
 	const D3D11_SHADER_RESOURCE_VIEW_DESC *pDesc,
 	ID3D11ShaderResourceView              **ppSRView);
+typedef HRESULT(WINAPI* _CreateUnorderedAccessView)(
+	ID3D11Device							*This,
+	ID3D11Resource							*pResource,
+	const D3D11_UNORDERED_ACCESS_VIEW_DESC	*pDesc,
+	ID3D11UnorderedAccessView				**ppUAView);
 typedef HRESULT(WINAPI* _CreateRenderTargetView)(
 	ID3D11Device						*This,
 	ID3D11Resource                      *pResource,
@@ -52,6 +58,22 @@ typedef HRESULT(WINAPI* _CreateRenderTargetView12)(
 
 _CreateShaderResourceView TrueCreateShaderResourceView;
 _CreateRenderTargetView TrueCreateRenderTargetView;
+_CreateUnorderedAccessView TrueCreateUnorderedAccessView;
+
+// Logs the first few views D3D11 refuses on a swapchain texture, which show up in the headset as black.
+static void LogViewFailure(const char* kind, HRESULT hr, ID3D11Resource* pResource, int viewFormat)
+{
+	static int logged = 0;
+	if (SUCCEEDED(hr) || logged >= 8)
+		return;
+	logged++;
+	D3D11_TEXTURE2D_DESC tex = {};
+	ComPtr<ID3D11Texture2D> texture;
+	if (pResource && SUCCEEDED(pResource->QueryInterface(IID_PPV_ARGS(&texture))))
+		texture->GetDesc(&tex);
+	RevLog("D3D11 refused a %s view (hr 0x%08x): view format %d on a %ux%u texture of format %d",
+		kind, (unsigned)hr, viewFormat, tex.Width, tex.Height, (int)tex.Format);
+}
 _CreateShaderResourceView12 TrueCreateShaderResourceView12;
 _CreateRenderTargetView12 TrueCreateRenderTargetView12;
 
@@ -71,10 +93,50 @@ HRESULT WINAPI HookCreateRenderTargetView(
 			desc = *pDesc;
 			desc.Format = format;
 		}
-		return TrueCreateRenderTargetView(This, pResource, &desc, ppRTView);
+		HRESULT hr = TrueCreateRenderTargetView(This, pResource, &desc, ppRTView);
+		LogViewFailure("render target", hr, pResource, desc.Format);
+		return hr;
 	}
 
-	return TrueCreateRenderTargetView(This, pResource, pDesc, ppRTView);
+	HRESULT hr = TrueCreateRenderTargetView(This, pResource, pDesc, ppRTView);
+	if (pDesc)
+		LogViewFailure("render target", hr, pResource, pDesc->Format);
+	return hr;
+}
+
+HRESULT WINAPI HookCreateUnorderedAccessView(
+	ID3D11Device							*This,
+	ID3D11Resource							*pResource,
+	const D3D11_UNORDERED_ACCESS_VIEW_DESC	*pDesc,
+	ID3D11UnorderedAccessView				**ppUAView)
+{
+	// Swapchain textures carry the format they really have; compute shaders writing to them need it too.
+	D3D11_SHADER_RESOURCE_VIEW_DESC srv;
+	UINT size = (UINT)sizeof(srv);
+	if (pResource && SUCCEEDED(pResource->GetPrivateData(RXR_SRV_DESC, &size, &srv)))
+	{
+		D3D11_UNORDERED_ACCESS_VIEW_DESC desc = {};
+		if (pDesc)
+		{
+			desc = *pDesc;
+		}
+		else
+		{
+			bool array = srv.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2DARRAY;
+			desc.ViewDimension = array ? D3D11_UAV_DIMENSION_TEXTURE2DARRAY : D3D11_UAV_DIMENSION_TEXTURE2D;
+			if (array)
+				desc.Texture2DArray.ArraySize = srv.Texture2DArray.ArraySize;
+		}
+		desc.Format = srv.Format;
+		HRESULT hr = TrueCreateUnorderedAccessView(This, pResource, &desc, ppUAView);
+		LogViewFailure("unordered access", hr, pResource, desc.Format);
+		return hr;
+	}
+
+	HRESULT hr = TrueCreateUnorderedAccessView(This, pResource, pDesc, ppUAView);
+	if (pDesc)
+		LogViewFailure("unordered access", hr, pResource, pDesc->Format);
+	return hr;
 }
 
 HRESULT WINAPI HookCreateShaderResourceView(
@@ -93,10 +155,15 @@ HRESULT WINAPI HookCreateShaderResourceView(
 			desc = *pDesc;
 			desc.Format = format;
 		}
-		return TrueCreateShaderResourceView(This, pResource, &desc, ppSRView);
+		HRESULT hr = TrueCreateShaderResourceView(This, pResource, &desc, ppSRView);
+		LogViewFailure("shader resource", hr, pResource, desc.Format);
+		return hr;
 	}
 
-	return TrueCreateShaderResourceView(This, pResource, pDesc, ppSRView);
+	HRESULT hr = TrueCreateShaderResourceView(This, pResource, pDesc, ppSRView);
+	if (pDesc)
+		LogViewFailure("shader resource", hr, pResource, pDesc->Format);
+	return hr;
 }
 
 HRESULT WINAPI HookCreateRenderTargetView12(
@@ -165,6 +232,8 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_CreateTextureSwapChainDX(ovrSession session,
 			// This fixes Echo Arena, among others.
 			DetourVirtual(pDevice.Get(), 7, (PVOID*)&TrueCreateShaderResourceView, HookCreateShaderResourceView);
 			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateShaderResourceView, HookCreateShaderResourceView));
+			DetourVirtual(pDevice.Get(), 8, (PVOID*)&TrueCreateUnorderedAccessView, HookCreateUnorderedAccessView);
+			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateUnorderedAccessView, HookCreateUnorderedAccessView));
 			DetourVirtual(pDevice.Get(), 9, (PVOID*)&TrueCreateRenderTargetView, HookCreateRenderTargetView);
 			session->HookedFunctions.insert(std::make_pair((PVOID*)&TrueCreateRenderTargetView, HookCreateRenderTargetView));
 			DetourTransactionCommit();
