@@ -14,10 +14,11 @@ from profiles.json.
 .\ocuframe.ps1 launch vader
 .\ocuframe.ps1 steam-sync           # show what would change in the Steam library
 .\ocuframe.ps1 steam-sync -Apply    # write it (Steam must be closed)
+.\ocuframe.ps1 covers               # refresh the games' Steam covers only (fine while Steam runs)
 .\ocuframe.ps1 update               # what the "Update OcuFrame Games" icon runs: no console, restarts Steam if needed
 #>
 param(
-    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync', 'update')][string]$Command = 'list',
+    [Parameter(Position = 0)][ValidateSet('list', 'install', 'launch', 'steam-sync', 'covers', 'update')][string]$Command = 'list',
     [Parameter(Position = 1)][string]$Game,
     [switch]$Apply
 )
@@ -357,58 +358,144 @@ function Test-OurShortcut($entry) {
 }
 
 # Meta's app keeps each game's store art locally. Steam shows a shortcut's art from files named after
-# its app id in config\grid. Files already there are kept, so art you set yourself stays.
+# its app id in config\grid. Files already there are kept, so art you set yourself stays; only a tall
+# cover OcuFrame made itself is replaced. Returns how many files it wrote.
 function Write-SteamArt($game, [int]$appId, [string]$gridDir) {
     $oculusBase = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Oculus VR, LLC\Oculus' -ErrorAction SilentlyContinue).Base
-    if (-not $oculusBase) { return }
+    if (-not $oculusBase) { return 0 }
     $assets = Join-Path $oculusBase "CoreData\Software\StoreAssets\$($game.Id)_assets"
-    if (-not (Test-Path $assets)) { return }
+    if (-not (Test-Path $assets)) { return 0 }
 
     New-Item -ItemType Directory -Force $gridDir | Out-Null
+    $written = 0
     $id = [BitConverter]::ToUInt32([BitConverter]::GetBytes($appId), 0)
     $copies = @{ 'cover_landscape_image.jpg' = "$id.jpg"; 'cover_landscape_image_large.png' = "${id}_hero.png"; 'logo_transparent_image.png' = "${id}_logo.png" }
     foreach ($source in $copies.Keys) {
         $from = Join-Path $assets $source
         $to = Join-Path $gridDir $copies[$source]
-        if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to }
+        if ((Test-Path $from) -and -not (Test-Path $to)) { Copy-Item $from $to; $written++ }
     }
 
-    # Steam's tall library cover is 2:3 and Meta's is square. Cropping it would cut the title off, so
-    # show the whole cover in the middle over a dark, blurred copy of itself.
+    # Steam's library grid wants a tall 2:3 cover. Meta's library shows the wide tile, so the tall
+    # cover is that same picture, whole and unblurred, across the middle.
     $tall = Join-Path $gridDir "${id}p.jpg"
-    $square = Join-Path $assets 'cover_square_image.jpg'
-    if ((Test-Path $square) -and -not (Test-Path $tall)) {
-        Add-Type -AssemblyName System.Drawing
-        $image = [Drawing.Image]::FromFile($square)
-        $bitmap = New-Object Drawing.Bitmap 600, 900
-        $graphics = [Drawing.Graphics]::FromImage($bitmap)
-        # Shrinking to a few pixels and stretching back up is a cheap blur.
-        $tiny = New-Object Drawing.Bitmap 20, 30
-        $tinyGraphics = [Drawing.Graphics]::FromImage($tiny)
-        $shade = New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(120, 0, 0, 0))
-        try {
-            $width = [int]($image.Height * 2 / 3)
-            $crop = New-Object Drawing.Rectangle ([int](($image.Width - $width) / 2)), 0, $width, $image.Height
-            $tinyGraphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 0, 20, 30), $crop, 'Pixel')
-            $graphics.InterpolationMode = 'HighQualityBicubic'
-            $graphics.DrawImage($tiny, (New-Object Drawing.Rectangle -30, -45, 660, 990))
-            $graphics.FillRectangle($shade, 0, 0, 600, 900)
-            $graphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 150, 600, 600))
-            $bitmap.Save($tall, [Drawing.Imaging.ImageFormat]::Jpeg)
-        } finally {
-            $shade.Dispose()
-            $tinyGraphics.Dispose()
-            $tiny.Dispose()
-            $graphics.Dispose()
-            $bitmap.Dispose()
-            $image.Dispose()
+    $wide = @('cover_landscape_image_large.png', 'cover_landscape_image.jpg') | ForEach-Object { Join-Path $assets $_ } |
+        Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($wide -and (-not (Test-Path $tall) -or (Test-OcuFrameCover $tall $assets))) {
+        $fresh = "$tall.new"
+        Save-TallCover $wide $fresh
+        if ((Test-Path $tall) -and (Get-CoverHash $fresh) -eq (Get-CoverHash $tall)) {
+            Remove-Item $fresh
+        } else {
+            Move-Item -Force $fresh $tall
+            Add-OcuFrameCover $tall
+            $written++
         }
+    }
+    $written
+}
+
+# Draws a wide picture across the middle of a 600x900 cover. Above and below it, each edge's own
+# colour runs out to near black, so the picture isn't boxed in by flat bars.
+function Save-TallCover([string]$widePath, [string]$tallPath) {
+    Add-Type -AssemblyName System.Drawing
+    $image = [Drawing.Image]::FromFile($widePath)
+    $bitmap = New-Object Drawing.Bitmap 600, 900
+    $graphics = [Drawing.Graphics]::FromImage($bitmap)
+    $strip = New-Object Drawing.Bitmap 1, 2
+    $stripGraphics = [Drawing.Graphics]::FromImage($strip)
+    try {
+        $height = [int][Math]::Round(600 * $image.Height / $image.Width)
+        $top = [int]((900 - $height) / 2)
+        # Shrinking the top and bottom rows to one pixel each gives their average colour.
+        $stripGraphics.InterpolationMode = 'HighQualityBilinear'
+        $rows = [Math]::Max(1, [int]($image.Height / 40))
+        $stripGraphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 0, 1, 1), (New-Object Drawing.Rectangle 0, 0, $image.Width, $rows), 'Pixel')
+        $stripGraphics.DrawImage($image, (New-Object Drawing.Rectangle 0, 1, 1, 1), (New-Object Drawing.Rectangle 0, ($image.Height - $rows), $image.Width, $rows), 'Pixel')
+        $dark = [Drawing.Color]::FromArgb(255, 8, 8, 10)
+        foreach ($band in @(@(0, $top, $dark, $strip.GetPixel(0, 0)), @(($top + $height), (900 - $top - $height), $strip.GetPixel(0, 1), $dark))) {
+            if ($band[1] -le 0) { continue }
+            $rect = New-Object Drawing.Rectangle 0, $band[0], 600, $band[1]
+            $brush = New-Object Drawing.Drawing2D.LinearGradientBrush $rect, $band[2], $band[3], 90
+            $graphics.FillRectangle($brush, $rect)
+            $brush.Dispose()
+        }
+        $graphics.InterpolationMode = 'HighQualityBicubic'
+        $graphics.PixelOffsetMode = 'HighQuality'
+        $graphics.DrawImage($image, (New-Object Drawing.Rectangle 0, $top, 600, $height))
+        $codec = [Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object MimeType -eq 'image/jpeg'
+        $quality = New-Object Drawing.Imaging.EncoderParameters 1
+        $quality.Param[0] = New-Object Drawing.Imaging.EncoderParameter ([Drawing.Imaging.Encoder]::Quality), 92L
+        $bitmap.Save($tallPath, $codec, $quality)
+    } finally {
+        $stripGraphics.Dispose()
+        $strip.Dispose()
+        $graphics.Dispose()
+        $bitmap.Dispose()
+        $image.Dispose()
+    }
+}
+
+# bin\steam-art.txt lists the tall covers OcuFrame made, with a hash of each, so a later sync can
+# tell its own cover from one you set yourself.
+function Get-CoverHash([string]$path) { (Get-FileHash $path -Algorithm SHA256).Hash }
+
+function Add-OcuFrameCover([string]$path) {
+    $list = Join-Path $Bin 'steam-art.txt'
+    $lines = @(if (Test-Path $list) { Get-Content $list | Where-Object { $_ -and -not $_.EndsWith(" $path") } })
+    $lines += "$(Get-CoverHash $path) $path"
+    New-Item -ItemType Directory -Force $Bin | Out-Null
+    Set-Content $list $lines -Encoding UTF8
+}
+
+function Test-OcuFrameCover([string]$path, [string]$assets) {
+    $list = Join-Path $Bin 'steam-art.txt'
+    if ((Test-Path $list) -and (Get-Content $list) -contains "$(Get-CoverHash $path) $path") { return $true }
+    Test-OldSquareCover $path (Join-Path $assets 'cover_square_image.jpg')
+}
+
+# Before steam-art.txt, OcuFrame's tall cover was Meta's square picture over a blurred copy of it.
+# Such a cover is 600x900 with the square picture at 0,150, so compare that area with the picture.
+function Test-OldSquareCover([string]$path, [string]$squarePath) {
+    if (-not (Test-Path $squarePath)) { return $false }
+    Add-Type -AssemblyName System.Drawing
+    $cover = [Drawing.Bitmap]::FromFile($path)
+    $square = [Drawing.Image]::FromFile($squarePath)
+    $sample = New-Object Drawing.Bitmap 12, 12
+    $sampleGraphics = [Drawing.Graphics]::FromImage($sample)
+    $coverSample = New-Object Drawing.Bitmap 12, 12
+    $coverGraphics = [Drawing.Graphics]::FromImage($coverSample)
+    try {
+        if ($cover.Width -ne 600 -or $cover.Height -ne 900) { return $false }
+        # Averaging, not point sampling, so both shrink to the same colours.
+        $sampleGraphics.InterpolationMode = 'HighQualityBicubic'
+        $coverGraphics.InterpolationMode = 'HighQualityBicubic'
+        $sampleGraphics.DrawImage($square, (New-Object Drawing.Rectangle 0, 0, 12, 12))
+        $coverGraphics.DrawImage($cover, (New-Object Drawing.Rectangle 0, 0, 12, 12), (New-Object Drawing.Rectangle 0, 150, 600, 600), 'Pixel')
+        $diff = 0
+        for ($x = 0; $x -lt 12; $x++) {
+            for ($y = 0; $y -lt 12; $y++) {
+                $a = $sample.GetPixel($x, $y); $b = $coverSample.GetPixel($x, $y)
+                $diff += [Math]::Abs($a.R - $b.R) + [Math]::Abs($a.G - $b.G) + [Math]::Abs($a.B - $b.B)
+            }
+        }
+        ($diff / (12 * 12 * 3)) -lt 12
+    } finally {
+        $sampleGraphics.Dispose()
+        $coverGraphics.Dispose()
+        $sample.Dispose()
+        $coverSample.Dispose()
+        $square.Dispose()
+        $cover.Dispose()
     }
 }
 
 # Compares the installed Meta games with Steam's shortcuts and returns how many entries differ. Only
-# writes to Steam with $WriteChanges, which needs Steam closed.
-function Sync-Steam([bool]$WriteChanges) {
+# writes to Steam with $WriteChanges, which needs Steam closed. $WriteArt also refreshes the games'
+# covers without touching the shortcuts, which is safe while Steam runs; $script:ArtWritten counts
+# the files written.
+function Sync-Steam([bool]$WriteChanges, [bool]$WriteArt = $false) {
+    $script:ArtWritten = 0
     $path = Get-SteamShortcutsPath
     $original = if (Test-Path $path) { [IO.File]::ReadAllBytes($path) } else { $null }
 
@@ -474,8 +561,13 @@ function Sync-Steam([bool]$WriteChanges) {
     for ($i = 0; $i -lt $kept.Count; $i++) { $kept[$i].Name = [string]$i }
     $shortcuts.Children = $kept
 
+    $gridDir = Join-Path (Split-Path $path) 'grid'
     if (-not $WriteChanges) {
-        Write-Host "`n$changes change(s). Nothing written to Steam."
+        if ($WriteArt) {
+            foreach ($item in $art) { $script:ArtWritten += Write-SteamArt $item[0] $item[1] $gridDir }
+            Write-Host "Wrote $script:ArtWritten cover file(s) to $gridDir"
+        }
+        Write-Host "`n$changes change(s). Nothing written to Steam's shortcuts."
         return $changes
     }
     if (Get-Process steam -ErrorAction SilentlyContinue) {
@@ -489,7 +581,7 @@ function Sync-Steam([bool]$WriteChanges) {
     if (-not (Test-Path $Injector)) { Install-Binaries }
     New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
     [IO.File]::WriteAllBytes($path, $root.Write())
-    foreach ($item in $art) { Write-SteamArt $item[0] $item[1] (Join-Path (Split-Path $path) 'grid') }
+    foreach ($item in $art) { $script:ArtWritten += Write-SteamArt $item[0] $item[1] $gridDir }
     Write-Host "Wrote $path. Start Steam to see the games in your Steam library."
     return $changes
 }
@@ -503,9 +595,12 @@ function Update-Games {
     $title = 'OcuFrame'
     try {
         if (-not (Test-Path $Injector)) { Install-Binaries }
-        $changes = Sync-Steam $false
+        # Covers are separate files, so they're refreshed here even while Steam runs.
+        $changes = Sync-Steam $false $true
         if ($changes -eq 0) {
-            $null = $shell.Popup('Your Meta games are already up to date in Steam.', 8, $title, 64)
+            $message = 'Your Meta games are already up to date in Steam.'
+            if ($script:ArtWritten -gt 0) { $message += "`n`nUpdated their covers. Steam shows the new ones after it restarts." }
+            $null = $shell.Popup($message, 8, $title, 64)
             return
         }
 
@@ -547,6 +642,7 @@ switch ($Command) {
     }
     'launch' { Start-Game (Find-Game $Game) }
     'steam-sync' { $null = Sync-Steam ([bool]$Apply) }
+    'covers' { $null = Sync-Steam $false $true }
     'update' {
         Start-Transcript -Path (Join-Path $Bin 'update-log.txt') | Out-Null
         Update-Games

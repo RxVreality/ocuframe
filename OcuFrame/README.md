@@ -59,6 +59,7 @@ powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 list
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 launch "red matter"
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync
 powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 steam-sync -Apply
+powershell -ExecutionPolicy Bypass -File OcuFrame\launcher\ocuframe.ps1 covers
 ```
 
 After installing or removing Meta games, use the **Update OcuFrame Games** icon on the desktop
@@ -68,7 +69,11 @@ and details go to `..\bin\update-log.txt`.
 Each game's launch is written to `..\bin\games\<id>.args` (by `install`, `launch` and `steam-sync`).
 `steam-sync` adds each installed Meta game to Steam as a VR shortcut that runs the injector with that
 file, so later changes to a game's settings only need `install`, not another Steam sync. Each one
-gets Meta's store art as its Steam covers (files you've set yourself are kept). The shortcuts must
+gets Meta's store art from `CoreData\Software\StoreAssets` as its Steam covers. Steam's tall cover is
+Meta's wide library tile across the middle of a 600x900 image, with each edge's colour fading out
+above and below it. Covers OcuFrame made are listed with a hash in `..\bin\steam-art.txt`, so a sync
+replaces only those (and the old square-over-blur covers) and keeps any you've set yourself.
+`covers` refreshes them without touching the shortcuts, so Steam can stay open. The shortcuts must
 keep their VR flag: SteamVR only knows a shortcut's app key with it, and without that key every
 launch stalls about 2 seconds per OpenXR instance while SteamVR looks it up. Without `-Apply` it only shows the changes. With `-Apply` Steam must be closed. It
 backs up `shortcuts.vdf` first and refuses to write unless it can reproduce the existing file byte

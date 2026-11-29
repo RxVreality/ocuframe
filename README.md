@@ -13,7 +13,7 @@ It runs on Windows. It's only been tried on one PC and one Frame, and there's no
 | OpenXR mode on current SteamVR | Asks for OpenXR 1.1, SteamVR refuses, the game doesn't start | Asks for 1.0 |
 | Steam Frame controllers | No bindings | Bound like SteamVR's own Touch-to-Frame layout. A button SteamVR rejects gets dropped on its own |
 | Which runtime the game uses | Your system default | SteamVR, for that game only. Your default (Virtual Desktop, Meta Link) is left alone |
-| Where you start games | Revive tab in the SteamVR dashboard | Steam library shortcuts with store art, which the Frame can see |
+| Where you start games | Revive tab in the SteamVR dashboard | Steam library shortcuts with the same picture Meta's library shows, which the Frame can see |
 | Unreal Engine games | Launches the stub, which starts the real game where the injector can't reach it | Launches the `-Shipping.exe` directly |
 | Unity OpenXR games (Beat Saber, BONELAB) | Injected anyway | Started on SteamVR with nothing injected |
 | Games with Meta's `OVRPlugin` | The plugin turns itself and its input off on non-Meta runtimes | SteamVR's Meta plugin compatibility is set to Always while the game runs, then restored |
@@ -75,7 +75,9 @@ The first line only lists what it would add. The second writes it, to the Steam 
 
 ## Using it
 
-After you install or remove a Meta game, double-click `ocuframe\OcuFrame\Update Games.vbs`. It shows what it found in popups and asks before restarting Steam. I keep a desktop shortcut to it.
+After you install or remove a Meta game, double-click `ocuframe\OcuFrame\Update Games.vbs`. It shows what it found in popups and asks before restarting Steam. A desktop shortcut to it is handy.
+
+Each game's covers in Steam come from the pictures Meta's app downloads with the game. Steam's tall library cover uses Meta's wide library picture across the middle. Covers you've set yourself in Steam are left alone. The update icon refreshes them too, and so does `ocuframe.ps1 covers`, which is fine to run while Steam is open. Steam shows new covers after it restarts.
 
 You can also start games from a terminal:
 
