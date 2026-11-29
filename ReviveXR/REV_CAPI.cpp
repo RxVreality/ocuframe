@@ -1016,6 +1016,8 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_EndFrame(ovrSession session, long long frameI
 
 		layerData.emplace_back();
 		XrCompositionLayerUnion& newLayer = layerData.back();
+		// The texture this layer shows, to decide below whether its alpha can be trusted.
+		ovrTextureSwapChain layerColor = nullptr;
 
 		if (type == ovrLayerType_EyeFov || type == ovrLayerType_EyeMatrix || type == ovrLayerType_EyeFovDepth)
 		{
@@ -1032,6 +1034,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_EndFrame(ovrSession session, long long frameI
 
 				if (!texture)
 					break;
+				layerColor = texture;
 
 				XrCompositionLayerProjectionView& view = viewData.back().Views[i];
 				view = XR_TYPE(COMPOSITION_LAYER_PROJECTION_VIEW);
@@ -1101,6 +1104,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_EndFrame(ovrSession session, long long frameI
 			ovrTextureSwapChain texture = layer->Quad.ColorTexture;
 			if (!texture)
 				continue;
+			layerColor = texture;
 
 			XrCompositionLayerQuad& quad = newLayer.Quad;
 			quad = XR_TYPE(COMPOSITION_LAYER_QUAD);
@@ -1116,6 +1120,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_EndFrame(ovrSession session, long long frameI
 			ovrTextureSwapChain texture = layer->Cylinder.ColorTexture;
 			if (!texture)
 				continue;
+			layerColor = texture;
 
 			XrCompositionLayerCylinderKHR& cylinder = newLayer.Cylinder;
 			cylinder = XR_TYPE(COMPOSITION_LAYER_CYLINDER_KHR);
@@ -1149,6 +1154,37 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_EndFrame(ovrSession session, long long frameI
 
 		XrCompositionLayerBaseHeader& header = newLayer.Header;
 		header.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+
+		// Blending by alpha needs an alpha channel the game filled in. A format without one (R11G11B10F,
+		// BGRX) is stored in a format with alpha the runtime offers, so its alpha is whatever the game's
+		// shaders left there, often 0, and blending made the whole layer vanish (Stormland's eye layer:
+		// sound, black headset). The bottom eye layer has nothing under it to blend with, so it's opaque too.
+		bool noAlpha = false;
+		if (layerColor)
+		{
+			switch (layerColor->Desc.Format)
+			{
+			case OVR_FORMAT_R11G11B10_FLOAT:
+			case OVR_FORMAT_B8G8R8X8_UNORM:
+			case OVR_FORMAT_B8G8R8X8_UNORM_SRGB:
+			case OVR_FORMAT_B5G6R5_UNORM:
+				noAlpha = true;
+				break;
+			default:
+				break;
+			}
+		}
+		bool bottomEyeLayer = layers.empty() && newLayer.Header.type == XR_TYPE_COMPOSITION_LAYER_PROJECTION;
+		if (noAlpha || bottomEyeLayer)
+		{
+			header.layerFlags = 0;
+			static bool logged = false;
+			if (!logged)
+			{
+				logged = true;
+				RevLog("Layers drawn opaque: %s", noAlpha ? "a layer's format has no alpha" : "the bottom eye layer");
+			}
+		}
 		if (headLocked)
 			header.space = session->ViewSpace;
 		else
