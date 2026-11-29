@@ -1,10 +1,10 @@
 # OcuFrame
 
-OcuFrame runs Meta PC games (the old Oculus Rift store) on the Steam Frame through SteamVR. I wanted to play Lone Echo on my Frame and Revive's OpenXR mode wouldn't start anything on current SteamVR, so I forked it and kept patching until games ran.
+OcuFrame runs Meta PC games (the old Oculus Rift store) on the Steam Frame through SteamVR. It's a fork of [Revive](https://github.com/LibreVR/Revive) by LibreVR, whose OpenXR mode doesn't start games on current SteamVR.
 
-Revive by [LibreVR](https://github.com/LibreVR/Revive) does the real work of translating the Oculus SDK to OpenXR. I fixed what broke on the Frame and added a launcher that puts the games in your Steam library.
+Revive does the real work of translating the Oculus SDK to OpenXR. OcuFrame fixes what broke on the Frame and adds a launcher that puts the games in your Steam library.
 
-It's a personal project for Windows. I've only used it with my own PC and Frame, and there's no installer yet.
+It runs on Windows. It's only been tried on one PC and one Frame, and there's no installer yet.
 
 ## How it differs from Revive
 
