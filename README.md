@@ -4,7 +4,7 @@ OcuFrame runs Meta PC games (the old Oculus Rift store) on the Steam Frame throu
 
 Revive does the real work of translating the Oculus SDK to OpenXR. OcuFrame fixes what broke on the Frame and adds a launcher that puts the games in your Steam library.
 
-It runs on Windows. It's only been tried on one PC and one Frame, and there's no installer yet.
+It runs on Windows. It's only been tried on one PC and one Frame, and there's no installer, just a zip.
 
 ## How it differs from Revive
 
@@ -20,7 +20,7 @@ It runs on Windows. It's only been tried on one PC and one Frame, and there's no
 | Per-game settings | None | Render scale in `profiles.json`. Refresh rate is there too but doesn't work yet |
 | Picture formats SteamVR lacks | The game quits (cube maps) or shows black (R11G11B10 HDR images) | Cube maps get a stand-in the game can draw into, and R11G11B10 images are converted for SteamVR each frame |
 | Logs | None from the OpenXR mode | `ReviveXR.txt`, with what SteamVR reported and any failed OpenXR call |
-| Install | Installer, dashboard, auto-update | Build it yourself and run a script |
+| Install | Installer, dashboard, auto-update | Unzip and double-click one script, or build it yourself |
 | Other headsets | Vive, Index, WMR and more | Only tried on the Frame |
 | OpenVR mode | Yes | Still built, but untested. Everything here goes through OpenXR |
 
@@ -47,11 +47,21 @@ Everything else in your Meta library gets added to Steam too, but I haven't play
 
 - Windows, a Steam Frame and SteamVR (I've used SteamVR 2.18.4)
 - Meta Horizon Link installed and signed in, with your games installed through it. Skip the headset setup when it asks
-- Visual Studio 2022 or its Build Tools with the C++ workload, and Git
+- To build it yourself instead of downloading: Visual Studio 2022 or its Build Tools with the C++ workload, and Git
 
 ## Install
 
-There's no download yet, so you build it. Make an empty folder, for example `C:\OcuFrame`, and clone into it:
+### Download
+
+1. Download `OcuFrame-<version>.zip` from the [latest release](https://github.com/RxVreality/ocuframe/releases/latest).
+2. Make a folder, for example `C:\OcuFrame`, and unzip into it. You get a `bin` folder with the programs and an `ocuframe` folder with the launcher.
+3. Double-click `ocuframe\OcuFrame\Update Games.vbs`. It finds your installed Meta games and adds them to your Steam library. It asks before restarting Steam to save them.
+
+Windows may warn that the file came from the internet, since it isn't signed. If you'd rather not run it, build it yourself as below.
+
+### Build it yourself
+
+Make an empty folder, for example `C:\OcuFrame`, and clone into it:
 
 ```
 cd C:\OcuFrame

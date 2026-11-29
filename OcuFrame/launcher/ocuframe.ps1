@@ -148,6 +148,11 @@ function Write-ArgsFile($game) {
 
 function Install-Binaries {
     New-Item -ItemType Directory -Force $Bin | Out-Null
+    # A downloaded release has the programs in bin already and no build folder.
+    if (-not (Test-Path $Build) -and -not ($BinFiles | Where-Object { -not (Test-Path (Join-Path $Bin $_)) })) {
+        Write-Host "Using the programs already in $Bin"
+        return
+    }
     foreach ($file in $BinFiles) {
         $source = Join-Path $Build $file
         if (-not (Test-Path $source)) { throw "$file is missing from $Build; build the Release x64 configuration first." }
