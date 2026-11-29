@@ -814,8 +814,11 @@ OVR_PUBLIC_FUNCTION(void) ovr_DestroyTextureSwapChain(ovrSession session, ovrTex
 	if (!chain)
 		return;
 
-	XrResult rs = xrDestroySwapchain(chain->Swapchain);
-	assert(XR_SUCCEEDED(rs));
+	if (chain->Swapchain != XR_NULL_HANDLE)
+	{
+		XrResult rs = xrDestroySwapchain(chain->Swapchain);
+		assert(XR_SUCCEEDED(rs));
+	}
 	delete[] chain->Images;
 	delete chain;
 }

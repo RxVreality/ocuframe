@@ -18,11 +18,14 @@ static const GUID RXR_SRV_DESC =
 struct ovrTextureSwapChainData
 {
 	ovrTextureSwapChainDesc Desc;
-	XrSwapchain Swapchain;
-	XrSwapchainImageBaseHeader* Images;
-	uint32_t Length;
-	uint32_t CurrentIndex;
+	// XR_NULL_HANDLE for a stand-in: textures the game can draw into that the runtime never sees,
+	// for swapchains the runtime can't make (cube maps on SteamVR).
+	XrSwapchain Swapchain = XR_NULL_HANDLE;
+	XrSwapchainImageBaseHeader* Images = nullptr;
+	uint32_t Length = 0;
+	uint32_t CurrentIndex = 0;
 
+	virtual ~ovrTextureSwapChainData() {}
 	virtual ovrResult Commit(ovrSession session);
 
 	ovrResult Init(XrSession session, const ovrTextureSwapChainDesc* desc, int64_t format);

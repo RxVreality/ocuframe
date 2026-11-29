@@ -8,6 +8,10 @@
 
 ovrResult ovrTextureSwapChainData::Commit(ovrSession session)
 {
+	// A stand-in has nothing to hand to the runtime.
+	if (Swapchain == XR_NULL_HANDLE)
+		return ovrSuccess;
+
 	XrSwapchainImageReleaseInfo releaseInfo = XR_TYPE(SWAPCHAIN_IMAGE_RELEASE_INFO);
 	CHK_XR(xrReleaseSwapchainImage(Swapchain, &releaseInfo));
 

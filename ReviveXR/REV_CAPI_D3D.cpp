@@ -216,7 +216,7 @@ OVR_PUBLIC_FUNCTION(ovrResult) ovr_CreateTextureSwapChainDX(ovrSession session,
 
 	if (pDevice)
 	{
-		return ovrTextureSwapChainD3D11::Create(session, desc, out_TextureSwapChain);
+		return ovrTextureSwapChainD3D11::Create(session, pDevice.Get(), desc, out_TextureSwapChain);
 	}
 	else if (pQueue)
 	{
