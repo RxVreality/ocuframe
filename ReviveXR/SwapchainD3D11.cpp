@@ -33,6 +33,7 @@ struct D3D11FormatConverter
 	std::vector<ComPtr<ID3D11RenderTargetView>> Targets;
 	UINT Width = 0, Height = 0;
 	uint64_t Commits = 0;
+	int Samples = 0;
 
 	static HRESULT Compile(const char* source, const char* target, ComPtr<ID3DBlob>& blob)
 	{
@@ -145,9 +146,10 @@ struct D3D11FormatConverter
 		Context->OMSetRenderTargets(0, nullptr, nullptr);
 		Context->SwapDeviceContextState(previous.Get(), nullptr);
 
-		// Every 5 seconds or so, log what the game drew and what the runtime gets, at the middle of the
-		// left eye, so a black headset can be told apart from a black image.
-		if (Commits++ % 450 == 0)
+		// For the first 20 seconds or so, log what the game drew and what the runtime gets at the middle of
+		// the left eye every 5 seconds, so a black headset can be told apart from a black image. Reading
+		// a pixel back makes the GPU catch up, so it stops after that.
+		if (Commits++ % 450 == 0 && Samples++ < 4)
 			LogSample(index);
 	}
 
