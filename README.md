@@ -18,10 +18,13 @@ It runs on Windows. It's only been tried on one PC and one Frame, and there's no
 | Unity OpenXR games (Beat Saber, BONELAB) | Injected anyway | Started on SteamVR with nothing injected |
 | Games with Meta's `OVRPlugin` | The plugin turns itself and its input off on non-Meta runtimes | SteamVR's Meta plugin compatibility is set to Always while the game runs, then restored |
 | Per-game settings | None | Render scale in `profiles.json`. Refresh rate is there too but doesn't work yet |
+| Picture formats SteamVR lacks | The game quits (cube maps) or shows black (R11G11B10 HDR images) | Cube maps get a stand-in the game can draw into, and R11G11B10 images are converted for SteamVR each frame |
 | Logs | None from the OpenXR mode | `ReviveXR.txt`, with what SteamVR reported and any failed OpenXR call |
 | Install | Installer, dashboard, auto-update | Build it yourself and run a script |
 | Other headsets | Vive, Index, WMR and more | Only tried on the Frame |
 | OpenVR mode | Yes | Still built, but untested. Everything here goes through OpenXR |
+
+In size, OcuFrame is a small change. It adds about 2,200 lines to Revive's roughly 17,000 and changes about 100 of Revive's own, so around 88% of the code is untouched Revive. About half of the new lines are the launcher, the Steam sync and a few helper scripts. The rest are the fixes inside Revive listed above.
 
 The reasons behind each change are in [OcuFrame/README.md](OcuFrame/README.md).
 
@@ -35,7 +38,8 @@ You still need Meta's PC app (Meta Horizon Link) installed and signed in, since 
 | Vader Immortal: Episode III | Picture, head tracking and controllers work |
 | Beat Saber | Works from the Frame's Steam library |
 | BONELAB | Ran for six minutes, started straight on SteamVR |
-| Lone Echo II, Stormland | Set up, not tried yet |
+| Lone Echo II | Plays on the Frame |
+| Stormland | Picture and sound work. Its 360° loading backdrop isn't shown |
 
 Everything else in your Meta library gets added to Steam too, but I haven't played it. If you try something, an issue saying whether it worked would help.
 
@@ -92,6 +96,7 @@ Per-game render scale goes in `OcuFrame\launcher\profiles.json`. The fields are 
 
 - Starting a game from the Frame can pop up "Remote Play disconnected" and "Gamepad virtual controllers disconnected". Steam treats non-Steam shortcuts as Remote Play games. The game keeps running.
 - SteamVR's Frame controller profile doesn't expose the thumb rest, so a resting thumb can read as a thumbs-up in games that show your hands.
+- 360° backdrops that some games show while loading (cube map layers) aren't shown, because SteamVR has no cube layers. You see black behind the loading screen instead.
 - `refreshHz` does nothing yet, because SteamVR only offers the game its current rate. Set the refresh rate in SteamVR.
 - A newly installed Meta game sometimes fails its ownership check the first time. Revive's [troubleshooting page](https://github.com/LibreVR/Revive/wiki/Troubleshooting) covers it, or reboot.
 

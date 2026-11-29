@@ -40,7 +40,17 @@ backend (ReviveXR) plus a launcher that puts the games in your Steam library.
   Virtual Desktop's runtime.
 - Unreal games are launched on their real `-Shipping.exe`; their launcher stub would start the game
   as a child process the injector can't follow.
-- Logs failed OpenXR calls, the runtime, headset, render size and bindings.
+- A cube map swapchain, which SteamVR refuses ("Unsupported number of faces: 6"), becomes a plain
+  Direct3D 11 cube texture the game can draw into. Cube layers were already left out on runtimes
+  without them, so the game runs without that backdrop instead of quitting (Stormland).
+- A Direct3D 11 eye image in a float format SteamVR doesn't offer (R11G11B10F) is no longer swapped
+  for RGBA16F under the game. The game draws into textures in the format it asked for, and each commit
+  draws that image into SteamVR's RGBA16F image with a small shader, alpha 1, in a separate device
+  context state so the game's pipeline state is untouched. Swapping the format left Stormland black.
+- Layers whose format has no alpha, and the bottom eye layer, are submitted without alpha blending.
+- Logs failed OpenXR calls, the runtime, headset, render size and bindings, the swapchain formats the
+  runtime offers, every Direct3D 11 swapchain the game asks for, views Direct3D 11 refuses, and for the
+  first 20 seconds the colour the game drew and SteamVR got for each converted eye image.
 
 ## Build
 
@@ -108,12 +118,13 @@ setting still applies on top of the render scale.
   the system's default OpenXR runtime.
 - BONELAB (Unity OpenXR, no Meta plugin), launched from the Frame's Steam library, 2026-11-02: ran for
   six minutes on SteamVR directly; ReviveXR was never called, so it now uses native mode.
-- Lone Echo (LibOVR, Direct3D 11) plays on the Frame.
-- Not yet tested in the headset: Stormland (LibOVR, Direct3D 11) and Lone Echo II (LibOVR,
-  Direct3D 12).
+- Lone Echo (LibOVR, Direct3D 11) and Lone Echo II (LibOVR, Direct3D 12) play on the Frame.
+- Stormland (LibOVR, Direct3D 11) on the Frame, 2026-11-28: picture and sound working once its cube
+  map and R11G11B10F eye images were handled. Controllers not checked yet.
 
 Known limits:
 
+- SteamVR has no cube layers, so cube map backdrops (Stormland's loading screens) aren't shown.
 - SteamVR's Frame controller profile has no thumb rest input, so the "thumb resting" gesture can't
   come from that sensor; a resting thumb may read as thumbs-up in games that show hand poses.
 - SteamVR only offers a game its current refresh rate, so `refreshHz` has no effect there yet; games
